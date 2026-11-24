@@ -7,6 +7,7 @@
 ### Removed
 
 ### Fixed
+- Preserving closing delimiters (`)`, `]`, `}`, quotes) when accepting LSP code completion with `Tab` (#36)
 - Avoid `NoClassDefFoundError` for `XLineBreakpointTypeBase` on IntelliJ IDEA 2026.3+ by declaring required `platform`, `lang`, and `xdebugger` module dependencies in `plugin.xml` (fixes #885) (#890)
 - Avoid `ClassNotFoundException` in `DartSdkUpdateChecker` on IntelliJ IDEA 2026.3+ by using a plugin-owned `Dart SDK Update` notification group instead of internal `UpdateChecker` (fixes #902) (#891)
 
