@@ -59,13 +59,7 @@ public class SourceReportRange extends Element {
    */
   public SourceReportCoverage getCoverage() {
     JsonObject obj = (JsonObject) json.get("coverage");
-    if (obj == null) return null;
-    final String type = json.get("type").getAsString();
-    if ("Instance".equals(type) || "@Instance".equals(type)) {
-      final String kind = json.get("kind").getAsString();
-      if ("Null".equals(kind)) return null;
-    }
-    return new SourceReportCoverage(obj);
+    return obj == null ? null : new SourceReportCoverage(obj);
   }
 
   /**
