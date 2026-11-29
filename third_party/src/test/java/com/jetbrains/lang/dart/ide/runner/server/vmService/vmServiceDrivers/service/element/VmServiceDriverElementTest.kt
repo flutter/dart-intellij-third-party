@@ -13,6 +13,33 @@ import junit.framework.TestCase
 
 class VmServiceDriverElementTest : TestCase() {
 
+  fun testSourceReportRangeBranchCoverage() {
+    val range = SourceReportRange(JsonObject().apply {
+      add("branchCoverage", JsonObject().apply {
+        add("hits", JsonArray().apply { add(5) })
+        add("misses", JsonArray().apply { add(8) })
+      })
+    })
+
+    assertEquals(listOf(5), range.branchCoverage.hits)
+    assertEquals(listOf(8), range.branchCoverage.misses)
+    assertNull(range.error)
+  }
+
+  fun testSourceReportRangeCompilationError() {
+    val range = SourceReportRange(JsonObject().apply {
+      add("error", JsonObject().apply {
+        addProperty("type", "@Error")
+        addProperty("id", "objects/42")
+        addProperty("message", "Undefined name 'missing'")
+      })
+    })
+
+    assertEquals("objects/42", range.error.id)
+    assertEquals("Undefined name 'missing'", range.error.message)
+    assertNull(range.branchCoverage)
+  }
+
   fun testFinalizerKindsOnInstancesAndReferences() {
     for (kind in listOf(InstanceKind.Finalizer, InstanceKind.NativeFinalizer, InstanceKind.FinalizerEntry)) {
       val json = JsonObject().apply { addProperty("kind", kind.name) }
