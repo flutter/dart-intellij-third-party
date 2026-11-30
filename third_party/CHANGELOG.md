@@ -5,6 +5,7 @@
 ### Changed
 - Updating Dart imports when renaming or moving files and directories via LSP (`workspace/willRenameFiles`) is now enabled for all users, including directory moves and multi-file moves (#865)
 - Migrating server lifecycle actions (`Restart Dart Analysis Server`, `Reanalyze Dart Sources`, and cache invalidation) to LSP (`dart/reanalyze` requires Dart SDK 3.14.0-252.0.dev or newer) (#830)
+- Go to Implementation uses JetBrains' upstream LSP navigation when experimental LSP features are enabled; disabling the flag preserves legacy implementation navigation. Gutter navigation and Method Hierarchy are unchanged (#40)
 
 ### Removed
 
@@ -29,7 +30,6 @@
 - Decoupling Analyzer Diagnostics action from legacy DartAnalysisServerService (#805)
 - Routing `dart/textDocument/publishClosingLabels` notifications through custom `Lsp4jClient` (#804)
 - Go to Super uses JetBrains LSP when experimental LSP features are enabled, navigating to the server's single effective target. Go to Implementation, gutter navigation and Method Hierarchy are unchanged (#821)
-- Go to Implementation uses JetBrains' upstream LSP navigation when experimental LSP features are enabled; disabling the flag preserves legacy implementation navigation. Gutter navigation and Method Hierarchy are unchanged (#821)
 
 ### Removed
 - Legacy Dart Analysis Server execution context and URI mapping during debugging (#766)

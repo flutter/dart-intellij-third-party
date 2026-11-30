@@ -6,6 +6,8 @@ package com.jetbrains.lang.dart.lsp;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.platform.dartlsp.api.customization.LspFormattingDisabled;
 import com.intellij.platform.dartlsp.api.customization.LspFormattingSupport;
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationDisabled;
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationSupport;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.jetbrains.lang.dart.sdk.DartConfigurable;
@@ -91,9 +93,9 @@ public class DartLspExperimentalFeaturesTest extends CodeInsightFixtureTestCase 
       PropertiesComponent.getInstance(getProject()).setValue("dart.lsp.experimental.enabled", enabled, true);
       final var customizer = descriptor.getLspCustomization().getGoToImplementationCustomizer();
       if (enabled) {
-        assertTrue(customizer instanceof com.intellij.platform.dartlsp.api.customization.LspGoToImplementationSupport);
+        assertTrue(customizer instanceof LspGoToImplementationSupport);
       } else {
-        assertSame(com.intellij.platform.dartlsp.api.customization.LspGoToImplementationDisabled.INSTANCE, customizer);
+        assertSame(LspGoToImplementationDisabled.INSTANCE, customizer);
       }
     }
   }

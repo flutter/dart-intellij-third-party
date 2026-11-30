@@ -20,6 +20,7 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 ## Invariants
 - Server-backed actions require `DartAnalysisServerService.serverReadyForRequest()`.
 - File processing actions extend `AbstractDartFileProcessingAction`; Pub actions extend `DartPubActionBase`; `CreateDartFileAction` extends `CreateFileFromTemplateAction`.
+- With experimental LSP enabled, `DartInheritorsSearcher` yields only inside the Go to Implementation UI action (using the copied platform action predicate). The UI remains LSP-only even without capability or on empty/error responses; direct `DefinitionsScopedSearch` queries on Dart declarations retain the legacy hierarchy path with either flag value.
 
 ## Side Effects
 - Runs `pub get`, `upgrade`, `outdated`, `cache repair`, and `global run webdev build` processes.

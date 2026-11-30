@@ -1770,6 +1770,40 @@ def apply_implementation_navigation_backport(base_dir):
                 '    <uiDataRule implementation="com.intellij.platform.dartlsp.impl.features.usages.LspSearchTargetsRule"/>',
                 IMPLEMENTATION_EXTENSIONS + '    <uiDataRule implementation="com.intellij.platform.dartlsp.impl.features.usages.LspSearchTargetsRule"/>')
 
+    # Dart UI yields to LSP, but direct DefinitionsScopedSearch queries retain legacy compatibility.
+    # Repair the former global flag guard as well as an unpatched legacy searcher.
+    inheritors_path = os.path.join(base_dir, "third_party/src/main/java/com/jetbrains/lang/dart/ide/actions/DartInheritorsSearcher.java")
+    with open(inheritors_path, encoding="utf-8") as f:
+        inheritors = f.read()
+    original = inheritors
+    action_import = "import com.intellij.platform.dartlsp.impl.features.navigation.LspGotoImplementationTarget;\n"
+    if action_import not in inheritors:
+        anchor = "import com.intellij.openapi.vfs.VirtualFile;\n"
+        if inheritors.count(anchor) != 1:
+            raise RuntimeError("IJPL-255205: expected exactly one inheritors import anchor")
+        inheritors = inheritors.replace(anchor, anchor + action_import)
+    global_guard = "      if (DartConfigurable.isExperimentalLspFeaturesEnabled(element.getProject())) return;"
+    action_guard = "      if (DartConfigurable.isExperimentalLspFeaturesEnabled(element.getProject()) &&\n          LspGotoImplementationTarget.isImplementationAction()) return;"
+    if action_guard not in inheritors:
+        if global_guard in inheritors:
+            if inheritors.count(global_guard) != 1:
+                raise RuntimeError("IJPL-255205: expected exactly one inheritors flag guard")
+            inheritors = inheritors.replace(global_guard, action_guard)
+        else:
+            anchor = "      if (element.getLanguage() != DartLanguage.INSTANCE) return;"
+            if inheritors.count(anchor) != 1:
+                raise RuntimeError("IJPL-255205: expected exactly one inheritors language guard")
+            flag_import = "import com.jetbrains.lang.dart.sdk.DartConfigurable;\n"
+            if flag_import not in inheritors:
+                import_anchor = "import com.jetbrains.lang.dart.util.DartResolveUtil;\n"
+                if inheritors.count(import_anchor) != 1:
+                    raise RuntimeError("IJPL-255205: expected exactly one inheritors Dart import anchor")
+                inheritors = inheritors.replace(import_anchor, flag_import + import_anchor)
+            inheritors = inheritors.replace(anchor, anchor + "\n" + action_guard)
+    if inheritors != original:
+        with open(inheritors_path, "w", encoding="utf-8") as f:
+            f.write(inheritors)
+
 
 # Adapted upstream file bodies/snippets, not a new download/copy framework.
 # Provenance: JetBrains/intellij-community e6203b62fd594bbd976fc6fa990b6e634584e1b5 (IJPL-255205):

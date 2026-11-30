@@ -7,28 +7,50 @@ package com.jetbrains.lang.dart.lsp
 
 import com.google.dart.server.AnalysisServerSocket
 import com.google.dart.server.GetTypeHierarchyConsumer
+import com.google.dart.server.DartLspWorkspaceApplyEditRequestConsumer
+import com.google.dart.server.ShowMessageRequestConsumer
 import com.google.dart.server.internal.remote.ByteLineReaderStream
 import com.google.dart.server.internal.remote.RemoteAnalysisServerImpl
 import com.google.dart.server.internal.remote.RequestSink
 import com.google.dart.server.internal.remote.ResponseStream
+import com.intellij.codeInsight.TargetElementUtil
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.dartlsp.api.Lsp4jServer
 import com.intellij.platform.dartlsp.api.LspCommunicationChannel
 import com.intellij.platform.dartlsp.api.LspServerDescriptor
 import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerState
+import com.intellij.platform.dartlsp.impl.LspServerImpl
+import com.intellij.platform.dartlsp.impl.LspServerManagerImpl
 import com.intellij.pom.PomTargetPsiElement
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.SearchScope
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.CodeInsightTestUtil
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
+import com.jetbrains.lang.dart.ide.findUsages.DartTargetElementEvaluator
+import com.jetbrains.lang.dart.psi.DartClass
+import com.jetbrains.lang.dart.psi.DartComponentName
 import com.jetbrains.lang.dart.sdk.DartConfigurable
+import org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams
+import org.dartlang.analysis.server.protocol.MessageAction
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
@@ -38,15 +60,17 @@ import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** Exercises the real action and rich Dart PSI, not a manually constructed POM target. */
 class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
     fun testDartEvaluatorDoesNotReferenceInternalActionContextApi() {
-        val evaluator = com.jetbrains.lang.dart.ide.findUsages.DartTargetElementEvaluator::class.java
+        val evaluator = DartTargetElementEvaluator::class.java
         val bytecode = requireNotNull(evaluator.getResourceAsStream("DartTargetElementEvaluator.class")).use {
             it.readBytes().toString(Charsets.ISO_8859_1)
         }
@@ -129,8 +153,8 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
         private val target = myFixture.addFileToProject("target.dart", "// target\nclass Concrete {}\nclass Other {}\n").virtualFile
         private val listener = ServerSocket(0)
         private val executor = Executors.newCachedThreadPool()
-        private var socket: java.net.Socket? = null
-        private var listening: java.util.concurrent.Future<Void>? = null
+        private var socket: Socket? = null
+        private var listening: Future<Void>? = null
         private lateinit var client: LanguageClient
         private val manager = LspServerManager.getInstance(project)
         private val das = DartAnalysisServerService.getInstance(project)
@@ -156,12 +180,12 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             override fun server_shutdown() {}
             override fun server_openUrlRequest(url: String?) {}
             override fun server_showMessageRequest(
-                messageType: String?, message: String?, actions: MutableList<org.dartlang.analysis.server.protocol.MessageAction>?,
-                consumer: com.google.dart.server.ShowMessageRequestConsumer?
+                messageType: String?, message: String?, actions: MutableList<MessageAction>?,
+                consumer: ShowMessageRequestConsumer?
             ) {}
             override fun lsp_workspaceApplyEdit(
-                params: org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams?,
-                consumer: com.google.dart.server.DartLspWorkspaceApplyEditRequestConsumer?
+                params: DartLspApplyWorkspaceEditParams?,
+                consumer: DartLspWorkspaceApplyEditRequestConsumer?
             ) {}
         }
 
@@ -186,7 +210,7 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             manager.ensureServerStarted(DartLspServerSupportProvider::class.java, descriptor)
             waitFor("Socket accepted") { accepted.isDone }
             val connected = accepted.get().also { socket = it }
-            val endpoint = object : com.intellij.platform.dartlsp.api.Lsp4jServer, TextDocumentService, WorkspaceService {
+            val endpoint = object : Lsp4jServer, TextDocumentService, WorkspaceService {
                 override fun implementation(params: ImplementationParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> {
                     requests.add(params)
                     return error?.let { CompletableFuture.failedFuture(it) } ?: CompletableFuture.completedFuture(result)
@@ -223,34 +247,34 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             text: String = "abstract class So<caret>urce {}",
             collectTargets: Boolean = false,
             searchScope: SearchScope? = null
-        ): Array<com.intellij.psi.PsiElement>? {
+        ): Array<PsiElement>? {
             source = myFixture.configureByText("source.dart", text).virtualFile
             manager.getServersForProvider(DartLspServerSupportProvider::class.java).forEach {
-                (it as com.intellij.platform.dartlsp.impl.LspServerImpl).documentSyncManager.openForOpenedOrUnsavedFiles()
+                (it as LspServerImpl).documentSyncManager.openForOpenedOrUnsavedFiles()
             }
             NonBlockingReadActionImpl.waitForAsyncTaskCompletion()
             // Startup/file-open notifications must finish before the action chooses its provider.
             waitFor("Source opened by LSP") {
-                com.intellij.platform.dartlsp.impl.LspServerManagerImpl.getInstanceImpl(project)
+                LspServerManagerImpl.getInstanceImpl(project)
                     .getServersWithThisFileOpen(requireNotNull(source)).isNotEmpty()
             }
             if (!collectTargets && searchScope == null) {
                 myFixture.performEditorAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
                 return null
             }
-            val action = com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
-            val context = com.intellij.openapi.actionSystem.impl.SimpleDataContext.builder()
-                .add(com.intellij.openapi.actionSystem.CommonDataKeys.PROJECT, project)
-                .add(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR, myFixture.editor)
-                .add(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE, myFixture.file).build()
-            val event = com.intellij.openapi.actionSystem.AnActionEvent.createFromAnAction(action, null, "test", context)
-            var targets: Array<com.intellij.psi.PsiElement>? = null
-            com.intellij.openapi.actionSystem.ex.ActionUtil.performDumbAwareWithCallbacks(action, event) {
+            val action = ActionManager.getInstance().getAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
+            val context = SimpleDataContext.builder()
+                .add(CommonDataKeys.PROJECT, project)
+                .add(CommonDataKeys.EDITOR, myFixture.editor)
+                .add(CommonDataKeys.PSI_FILE, myFixture.file).build()
+            val event = AnActionEvent.createFromAnAction(action, null, "test", context)
+            var targets: Array<PsiElement>? = null
+            ActionUtil.performDumbAwareWithCallbacks(action, event) {
                 if (searchScope == null) {
-                    targets = com.intellij.testFramework.fixtures.CodeInsightTestUtil.gotoImplementation(myFixture.editor, myFixture.file)?.targets
+                    targets = CodeInsightTestUtil.gotoImplementation(myFixture.editor, myFixture.file)?.targets
                 } else {
-                    val element = requireNotNull(com.intellij.codeInsight.TargetElementUtil.findTargetElement(
-                        myFixture.editor, com.intellij.codeInsight.TargetElementUtil.getInstance().allAccepted))
+                    val element = requireNotNull(TargetElementUtil.findTargetElement(
+                        myFixture.editor, TargetElementUtil.getInstance().allAccepted))
                     assertTrue("Implementation action must create an LSP POM target", element is PomTargetPsiElement)
                     targets = DefinitionsScopedSearch.search(element, searchScope).findAll().toTypedArray()
                 }
@@ -260,20 +284,20 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
 
         fun preserveTargetLookup(actionId: String) {
             myFixture.configureByText("source.dart", "abstract class So<caret>urce {}")
-            val action = com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction(actionId)
+            val action = ActionManager.getInstance().getAction(actionId)
             assertNotNull(action)
-            val context = com.intellij.openapi.actionSystem.impl.SimpleDataContext.builder()
-                .add(com.intellij.openapi.actionSystem.CommonDataKeys.PROJECT, project)
-                .add(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR, myFixture.editor)
-                .add(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE, myFixture.file).build()
-            val event = com.intellij.openapi.actionSystem.AnActionEvent.createFromAnAction(action, null, "test", context)
-            var target: com.intellij.psi.PsiElement? = null
-            com.intellij.openapi.actionSystem.ex.ActionUtil.performDumbAwareWithCallbacks(action, event) {
-                target = com.intellij.codeInsight.TargetElementUtil.findTargetElement(myFixture.editor,
-                    com.intellij.codeInsight.TargetElementUtil.getInstance().allAccepted)
+            val context = SimpleDataContext.builder()
+                .add(CommonDataKeys.PROJECT, project)
+                .add(CommonDataKeys.EDITOR, myFixture.editor)
+                .add(CommonDataKeys.PSI_FILE, myFixture.file).build()
+            val event = AnActionEvent.createFromAnAction(action, null, "test", context)
+            var target: PsiElement? = null
+            ActionUtil.performDumbAwareWithCallbacks(action, event) {
+                target = TargetElementUtil.findTargetElement(myFixture.editor,
+                    TargetElementUtil.getInstance().allAccepted)
             }
-            assertTrue(target is com.jetbrains.lang.dart.psi.DartComponentName)
-            assertEquals("Source", (target as com.jetbrains.lang.dart.psi.DartComponentName).name)
+            assertTrue(target is DartComponentName)
+            assertEquals("Source", (target as DartComponentName).name)
             assertEquals(15, requireNotNull(target).textOffset)
             assertEmpty(requests)
             assertEmpty(hierarchy)
@@ -287,7 +311,7 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
                 }) else Either.forLeft((ranges + ranges.first()).map { Location(target.url, it) })
                 val targets = requireNotNull(invoke(collectTargets = true))
                 assertEquals(2, targets.size)
-                assertEquals(listOf("Concrete", "Other"), targets.map { (it as com.intellij.psi.PsiNamedElement).name })
+                assertEquals(listOf("Concrete", "Other"), targets.map { (it as PsiNamedElement).name })
                 assertEquals(listOf(16, 34), targets.map { it.textOffset })
                 assertTrue(targets.all { it.containingFile.virtualFile == target })
                 assertFalse(FileEditorManager.getInstance(project).isFileOpen(target))
@@ -328,12 +352,12 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
         }
 
         fun checkLocalScopedTargets() {
-            val targetPsi = requireNotNull(com.intellij.psi.PsiManager.getInstance(project).findFile(target))
-            val declaration = requireNotNull(com.intellij.psi.util.PsiTreeUtil.getParentOfType(
-                targetPsi.findElementAt(16), com.jetbrains.lang.dart.psi.DartClass::class.java))
+            val targetPsi = requireNotNull(PsiManager.getInstance(project).findFile(target))
+            val declaration = requireNotNull(PsiTreeUtil.getParentOfType(
+                targetPsi.findElementAt(16), DartClass::class.java))
             val scope = LocalSearchScope(declaration)
-            assertTrue(scope.containsRange(targetPsi, com.intellij.openapi.util.TextRange.from(16, 0)))
-            assertFalse(scope.containsRange(targetPsi, com.intellij.openapi.util.TextRange.from(34, 0)))
+            assertTrue(scope.containsRange(targetPsi, TextRange.from(16, 0)))
+            assertFalse(scope.containsRange(targetPsi, TextRange.from(34, 0)))
             result = Either.forLeft(listOf(
                 Location(target.url, Range(Position(1, 6), Position(1, 14))),
                 Location(target.url, Range(Position(2, 6), Position(2, 11)))
@@ -356,11 +380,11 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             assertTrue(requests.isNotEmpty())
             val prefix = text.substring(0, caret)
             requests.forEach { request ->
-                assertEquals(source!!.url, request.textDocument.uri)
+                assertEquals(requireNotNull(source).url, request.textDocument.uri)
                 assertEquals(Position(prefix.count { it == '\n' }, prefix.substringAfterLast('\n').length), request.position)
             }
             assertEquals("// target\nclass ".length,
-                         FileEditorManager.getInstance(project).selectedTextEditor!!.caretModel.offset)
+                         requireNotNull(FileEditorManager.getInstance(project).selectedTextEditor).caretModel.offset)
             assertEmpty("LSP must not request legacy hierarchy", hierarchy)
         }
 
@@ -380,6 +404,8 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             assertFalse(FileEditorManager.getInstance(project).isFileOpen(target))
             if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
                 assertTrue("OFF must still reach the legacy hierarchy", hierarchy.isNotEmpty())
+            } else {
+                assertEmpty("Implementation UI must not fall back when capability is unavailable", hierarchy)
             }
         }
 
