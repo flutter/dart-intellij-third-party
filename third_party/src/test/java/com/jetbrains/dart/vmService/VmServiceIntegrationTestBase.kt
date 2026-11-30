@@ -35,8 +35,8 @@ import java.util.regex.Pattern
 
 abstract class VmServiceIntegrationTestBase : BasePlatformTestCase() {
 
-  private companion object {
-    const val CONNECT_TIMEOUT_SECONDS = 5
+  protected companion object {
+    private const val CONNECT_TIMEOUT_SECONDS = 5
     const val RESPONSE_TIMEOUT_SECONDS = 5
   }
 

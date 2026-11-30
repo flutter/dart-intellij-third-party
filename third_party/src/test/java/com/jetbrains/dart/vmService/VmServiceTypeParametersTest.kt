@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicReference
 class VmServiceTypeParametersTest : VmServiceIntegrationTestBase() {
 
   private companion object {
-    const val RESPONSE_TIMEOUT_SECONDS = 5
     const val TYPE_PARAMETERS_SEARCH_TIMEOUT_SECONDS = 10
   }
 

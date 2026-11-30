@@ -53,7 +53,7 @@ class VmServiceSourceReportTest : VmServiceIntegrationTestBase() {
         }
       }
     )
-    val report = result.get(5, TimeUnit.SECONDS)
+    val report = result.get(RESPONSE_TIMEOUT_SECONDS.toLong(), TimeUnit.SECONDS)
     return report.ranges.filter { report.scripts[it.scriptIndex].uri == libraryUri }.mapNotNull { it.coverage }
   }
 }
