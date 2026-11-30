@@ -21,6 +21,7 @@ import com.intellij.psi.util.PsiTreeUtil;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor;
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServerManager;
+import com.jetbrains.lang.dart.lsp.DartLspServerSupportProvider;
 import com.jetbrains.lang.dart.psi.DartClass;
 import java.util.concurrent.CopyOnWriteArrayList;
 import com.intellij.codeInsight.navigation.GotoTargetHandler;
@@ -39,6 +40,7 @@ import com.intellij.platform.dartlsp.api.LspServerManagerListener;
 import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.intellij.psi.PsiNamedElement;
 import com.intellij.testFramework.PlatformTestUtil;
+import com.intellij.testFramework.RunAll;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.CodeInsightTestUtil;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
@@ -51,12 +53,26 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
+    private DartBridgeLspServerManager bridge;
+
     @Override
     public void setUp() throws Exception {
         super.setUp();
         DartTestUtils.configureDartSdk(myModule, myFixture.getTestRootDisposable(), true);
         myFixture.setTestDataPath(DartTestUtils.BASE_TEST_DATA_PATH + getBasePath());
         ((CodeInsightTestFixtureImpl) myFixture).canChangeDocumentDuringHighlighting(true);
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        new RunAll(() -> {
+            if (bridge != null) {
+                bridge.stopBridgeServer();
+                final var manager = LspServerManager.getInstance(getProject());
+                PlatformTestUtil.waitWithEventsDispatching("Bridge client stopped",
+                    () -> manager.getServersForProvider(DartLspServerSupportProvider.class).isEmpty(), 10);
+            }
+        }, super::tearDown).run();
     }
 
     @Override
@@ -92,20 +108,77 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                     if (file.equals(myFixture.getFile().getVirtualFile())) opened.set(true);
                 }
             }, myFixture.getTestRootDisposable(), true);
-        getProject().getService(DartBridgeLspServerManager.class).startBridgeServer();
+        bridge = getProject().getService(DartBridgeLspServerManager.class);
+        bridge.startBridgeServer();
         PlatformTestUtil.waitWithEventsDispatching("Bridge opened source", opened::get, 10);
     }
 
     public void testResolvedReferenceUsesPlatformImplementation() {
-        DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
-        myFixture.configureByText("reference.dart",
-            "abstract class Base {}\nclass Concrete implements Base {}\nvoid main(Ba<caret>se value) {}\n");
-        myFixture.doHighlighting();
-        final var reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset());
-        assertNotNull(reference);
-        assertNotNull("The real Dart reference must resolve before the action", reference.resolve());
-        startBridge();
-        doTestInner(1);
+        final boolean previous = DartConfigurable.isExperimentalLspFeaturesEnabled(getProject());
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
+            myFixture.configureByText("reference.dart",
+                "abstract class Base {}\nclass Concrete implements Base {}\nvoid main(Ba<caret>se value) {}\n");
+            myFixture.doHighlighting();
+            final var reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset());
+            assertNotNull(reference);
+            assertNotNull("The real Dart reference must resolve before the action", reference.resolve());
+            startBridge();
+            doTestInner(1);
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), previous);
+        }
+    }
+
+    public void testResolvedMethodCallAtIdentifierEndUsesOriginalCaret() {
+        final boolean previous = DartConfigurable.isExperimentalLspFeaturesEnabled(getProject());
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
+            final var file = myFixture.configureByText("worker.dart",
+                "abstract class Worker { void work(); }\n" +
+                "class Concrete implements Worker { @override void work() {} }\n" +
+                "void main(Worker worker) { worker.work<caret>(); }\n");
+            myFixture.doHighlighting();
+            final var reference = file.findReferenceAt(myFixture.getCaretOffset() - 1);
+            assertNotNull(reference);
+            assertNotNull("The real method reference must resolve before the action", reference.resolve());
+            startBridge();
+
+            final var das = DartAnalysisServerService.getInstance(getProject());
+            final var requests = new CopyOnWriteArrayList<JsonObject>();
+            final RequestListener listener = json -> {
+                final var request = JsonParser.parseString(json).getAsJsonObject();
+                if (request.has("method")) requests.add(request);
+            };
+            das.addRequestListener(listener);
+            try {
+                final int targetOffset = file.getText().indexOf("@override void work") + "@override void ".length();
+                myFixture.performEditorAction(IdeActions.ACTION_GOTO_IMPLEMENTATION);
+                PlatformTestUtil.waitWithEventsDispatching("Navigated to Concrete.work",
+                    () -> myFixture.getCaretOffset() == targetOffset, 10);
+
+                final var implementations = requests.stream()
+                    .filter(request -> "lsp.handle".equals(request.get("method").getAsString()))
+                    .map(request -> request.getAsJsonObject("params").getAsJsonObject("lspMessage"))
+                    .filter(message -> "textDocument/implementation".equals(message.get("method").getAsString()))
+                    .toList();
+                assertFalse("The real action must send textDocument/implementation", implementations.isEmpty());
+                for (final var message : implementations) {
+                    final var params = message.getAsJsonObject("params");
+                    assertEquals(new DartLspServerDescriptor(getProject()).getFileUri(file.getVirtualFile()),
+                        params.getAsJsonObject("textDocument").get("uri").getAsString());
+                    final var position = params.getAsJsonObject("position");
+                    assertEquals(2, position.get("line").getAsInt());
+                    assertEquals("void main(Worker worker) { worker.work".length(), position.get("character").getAsInt());
+                }
+                assertFalse("LSP action must not request legacy hierarchy", requests.stream()
+                    .anyMatch(request -> "search.getTypeHierarchy".equals(request.get("method").getAsString())));
+            } finally {
+                das.removeRequestListener(listener);
+            }
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), previous);
+        }
     }
 
     public void testResolvedReferenceAtIdentifierEndUsesPlatformImplementation() {

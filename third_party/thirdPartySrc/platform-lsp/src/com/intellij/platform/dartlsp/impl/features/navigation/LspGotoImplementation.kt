@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.QueryExecutorBase
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.TextRange
 import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationSupport
 import com.intellij.platform.dartlsp.impl.LspServerManagerImpl
@@ -177,6 +178,7 @@ internal class LspDefinitionsScopedSearcher : QueryExecutorBase<PsiElement, Defi
 
       val locationLinks = lspServer.requestExecutor.getImplementations(file, target.offsetInFile)
       for (locationLink in locationLinks) {
+        ProgressManager.checkCanceled()
         val targetFile = lspServer.descriptor.findFileByUri(locationLink.targetUri) ?: continue
         val targetPsiFile = psiManager.findFile(targetFile) ?: continue
         val range = locationLink.targetSelectionRange ?: locationLink.targetRange

@@ -23,6 +23,9 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.progress.EmptyProgressIndicator
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.dartlsp.api.Lsp4jServer
@@ -43,6 +46,7 @@ import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.CodeInsightTestUtil
+import com.intellij.util.Processor
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.ide.findUsages.DartTargetElementEvaluator
@@ -123,6 +127,17 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
         session.checkLocalScopedTargets()
     }
 
+    fun testCanceledSearchStopsBeforeResolvingNextResult() = withSession { it.checkCancellation() }
+
+    // These exercise public target lookup and search with the specified context, not the popup UI.
+    fun testQuickImplementationsContextRetainsLegacyRouting() = withSession {
+        it.checkNonImplementationRouting("QuickImplementations")
+    }
+
+    fun testNullContextTargetLookupRetainsLegacyRoutingForHover() = withSession {
+        it.checkNonImplementationRouting(null)
+    }
+
     fun testDynamicImplementationCapabilityIsRespected() = withSession(capability = null) { session ->
         session.registerImplementation()
         session.navigate("abstract class So<caret>urce {}")
@@ -165,6 +180,7 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
         var result: Either<List<Location>, List<LocationLink>>? = Either.forLeft(
             listOf(Location(target.url, Range(Position(1, 6), Position(1, 14)))))
         var error: Throwable? = null
+        private var onResolveTargetUri: (String) -> Unit = {}
         private val legacy = object : RemoteAnalysisServerImpl(object : AnalysisServerSocket {
             override fun getErrorStream(): ByteLineReaderStream? = null
             override fun getRequestSink(): RequestSink? = null
@@ -200,11 +216,14 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
                 override val lspCommunicationChannel = LspCommunicationChannel.Socket(listener.localPort, startProcess = false)
                 override fun isSupportedFile(file: VirtualFile) = file.extension == "dart"
                 override fun getFileUri(file: VirtualFile) = file.url
-                override fun findFileByUri(fileUri: String) = when (fileUri) {
-                    target.url -> target
-                    outsideTarget?.url -> outsideTarget
-                    source?.url -> source
-                    else -> null
+                override fun findFileByUri(fileUri: String): VirtualFile? {
+                    onResolveTargetUri(fileUri)
+                    return when (fileUri) {
+                        target.url -> target
+                        outsideTarget?.url -> outsideTarget
+                        source?.url -> source
+                        else -> null
+                    }
                 }
             }
             manager.ensureServerStarted(DartLspServerSupportProvider::class.java, descriptor)
@@ -243,11 +262,7 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             registered.get()
         }
 
-        private fun invoke(
-            text: String = "abstract class So<caret>urce {}",
-            collectTargets: Boolean = false,
-            searchScope: SearchScope? = null
-        ): Array<PsiElement>? {
+        private fun openSource(text: String = "abstract class So<caret>urce {}") {
             source = myFixture.configureByText("source.dart", text).virtualFile
             manager.getServersForProvider(DartLspServerSupportProvider::class.java).forEach {
                 (it as LspServerImpl).documentSyncManager.openForOpenedOrUnsavedFiles()
@@ -258,18 +273,30 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
                 LspServerManagerImpl.getInstanceImpl(project)
                     .getServersWithThisFileOpen(requireNotNull(source)).isNotEmpty()
             }
-            if (!collectTargets && searchScope == null) {
-                myFixture.performEditorAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
-                return null
-            }
-            val action = ActionManager.getInstance().getAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
+        }
+
+        private fun inActionContext(actionId: String, body: () -> Unit) {
+            val action = requireNotNull(ActionManager.getInstance().getAction(actionId))
             val context = SimpleDataContext.builder()
                 .add(CommonDataKeys.PROJECT, project)
                 .add(CommonDataKeys.EDITOR, myFixture.editor)
                 .add(CommonDataKeys.PSI_FILE, myFixture.file).build()
             val event = AnActionEvent.createFromAnAction(action, null, "test", context)
+            ActionUtil.performDumbAwareWithCallbacks(action, event) { body() }
+        }
+
+        private fun invoke(
+            text: String = "abstract class So<caret>urce {}",
+            collectTargets: Boolean = false,
+            searchScope: SearchScope? = null
+        ): Array<PsiElement>? {
+            openSource(text)
+            if (!collectTargets && searchScope == null) {
+                myFixture.performEditorAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
+                return null
+            }
             var targets: Array<PsiElement>? = null
-            ActionUtil.performDumbAwareWithCallbacks(action, event) {
+            inActionContext(IdeActions.ACTION_GOTO_IMPLEMENTATION) {
                 if (searchScope == null) {
                     targets = CodeInsightTestUtil.gotoImplementation(myFixture.editor, myFixture.file)?.targets
                 } else {
@@ -280,6 +307,65 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
                 }
             }
             return targets
+        }
+
+        fun checkCancellation() {
+            openSource()
+            val missingUri = "temp:///missing.dart"
+            val range = Range(Position(1, 6), Position(1, 14))
+            result = Either.forLeft(listOf(Location(missingUri, range), Location(target.url, range)))
+
+            val indicator = EmptyProgressIndicator()
+            val visited = mutableListOf<String>()
+            val delivered = mutableListOf<PsiElement>()
+            // Response normalization resolves both URIs once. Cancel on the second lookup of the
+            // missing URI, when the searcher is processing the first result and will discard it.
+            var missingLookups = 0
+            onResolveTargetUri = { uri ->
+                if (uri == missingUri || uri == target.url) visited.add(uri)
+                if (uri == missingUri && ++missingLookups == 2) indicator.cancel()
+            }
+            var canceled = false
+            inActionContext(IdeActions.ACTION_GOTO_IMPLEMENTATION) {
+                val element = requireNotNull(TargetElementUtil.findTargetElement(
+                    myFixture.editor, TargetElementUtil.getInstance().allAccepted))
+                assertTrue(element is PomTargetPsiElement)
+                try {
+                    ProgressManager.getInstance().runProcess(Runnable {
+                        DefinitionsScopedSearch.search(element).forEach(Processor {
+                            delivered.add(it)
+                            true
+                        })
+                    }, indicator)
+                } catch (_: ProcessCanceledException) {
+                    canceled = true
+                }
+            }
+            assertEquals(1, requests.size)
+            assertEquals(requireNotNull(source).url, requests.single().textDocument.uri)
+            assertEquals(Position(0, "abstract class So".length), requests.single().position)
+            assertTrue(indicator.isCanceled)
+            assertEquals("Cancellation must stop before resolving the next result URI",
+                         listOf(missingUri, target.url, missingUri), visited)
+            assertTrue("The public search must propagate cancellation", canceled)
+            assertEmpty(delivered)
+            assertEmpty(hierarchy)
+            assertFalse(FileEditorManager.getInstance(project).isFileOpen(target))
+        }
+
+        fun checkNonImplementationRouting(actionId: String?) {
+            openSource()
+            val lookupAndSearch = {
+                val element = TargetElementUtil.findTargetElement(
+                    myFixture.editor, TargetElementUtil.getInstance().allAccepted)
+                assertTrue(element is DartComponentName)
+                assertEquals("Source", (element as DartComponentName).name)
+                assertEmpty(DefinitionsScopedSearch.search(element).findAll())
+            }
+            if (actionId == null) lookupAndSearch() else inActionContext(actionId, lookupAndSearch)
+            assertEmpty(requests)
+            assertEquals(listOf(Triple(das.getFileUri(requireNotNull(source)), "abstract class ".length, false)), hierarchy)
+            assertFalse(FileEditorManager.getInstance(project).isFileOpen(target))
         }
 
         fun preserveTargetLookup(actionId: String) {
