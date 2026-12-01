@@ -51,6 +51,7 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
     private val state = DartLspConfigurationPushState()
     private val capturedNotifications = CopyOnWriteArrayList<JsonObject>()
     private val capturedResponses = CopyOnWriteArrayList<JsonObject>()
+    private var notificationsAtFirstReply: Int? = null
     private lateinit var capturedListener: ResponseListener
     private lateinit var bridgeServer: DartBridgeLspServer
     private lateinit var stubServer: RemoteAnalysisServerImpl
@@ -75,6 +76,7 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
             }
 
             override fun sendResponseToServer(response: JsonObject) {
+                if (capturedResponses.isEmpty()) notificationsAtFirstReply = capturedNotifications.size
                 capturedResponses.add(response)
             }
 
@@ -178,8 +180,39 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
     private fun buildDartConfiguration(): JsonObject =
         DartLspServerDescriptor(project).getWorkspaceConfiguration(ConfigurationItem().apply { section = "dart" }) as JsonObject
 
-    private fun pullDartConfiguration(): JsonObject = buildDartConfiguration().also {
-        DartLspConfigurationSync.getInstance(project).configurationSentToServer(it)
+    private fun connectConfigurationClient(afterFirstSnapshot: () -> Unit = {}) {
+        val clientType = LanguageClient::class.java
+        val client = Proxy.newProxyInstance(clientType.classLoader, arrayOf(clientType)) { _, method, _ ->
+            check(method.name == "configuration")
+            val snapshot = buildDartConfiguration()
+            if (capturedResponses.isEmpty()) afterFirstSnapshot()
+            CompletableFuture.completedFuture(listOf(snapshot))
+        } as LanguageClient
+        bridgeServer.connect(client)
+    }
+
+    private fun pullDartConfiguration(): JsonObject {
+        val nextReply = capturedResponses.size
+        capturedListener.onResponse(
+            """{"id":"das_${nextReply + 3}","method":"lsp.handle","params":{"lspMessage":{
+              "id":${nextReply + 7},"jsonrpc":"2.0","method":"workspace/configuration",
+              "params":{"items":[{"section":"dart"}]}}}}""",
+        )
+        assertEquals("one reply per configuration request", nextReply + 1, capturedResponses.size)
+        return capturedResponses[nextReply].getAsJsonObject("result").getAsJsonObject("lspResponse")
+            .getAsJsonArray("result").single().asJsonObject
+    }
+
+    private fun applyCodeStyle() {
+        CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    }
+
+    private fun assertSingleConfigurationNotification() {
+        val notification = capturedNotifications.single()
+        assertEquals("lsp.notification", notification.get("event").asString)
+        val lsp = notification.getAsJsonObject("params").getAsJsonObject("lspNotification")
+        assertEquals("workspace/didChangeConfiguration", lsp.get("method").asString)
     }
 
     private fun withDartMargin(test: (CommonCodeStyleSettings) -> Unit) {
@@ -194,62 +227,57 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testApplyingDartMarginNotifiesWithoutAnInlayHintsCycle() = withDartMargin { settings ->
+        connectConfigurationClient()
         val initial = pullDartConfiguration()
-        settings.RIGHT_MARGIN = 120
-        CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-
-        assertEquals(1, capturedNotifications.size)
-        val notification = capturedNotifications.single().getAsJsonObject("params").getAsJsonObject("lspNotification")
-        assertEquals("workspace/didChangeConfiguration", notification.get("method").asString)
-        val updated = pullDartConfiguration()
-        assertEquals(80, initial.get("lineLength")?.asInt)
-        assertEquals(120, updated.get("lineLength")?.asInt)
-        assertEquals(initial.get("inlayHints"), updated.get("inlayHints"))
-        assertEquals(0, refreshes)
-    }
-
-    fun testApplyingDartMarginWhileFirstPullIsOutstandingIsNotLost() = withDartMargin { settings ->
-        val staleSection = currentSection().apply { addProperty("lineLength", 80) }
-        settings.RIGHT_MARGIN = 120
-        CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals(80, initial.get("lineLength").asInt)
         assertTrue(capturedNotifications.isEmpty())
 
-        DartLspConfigurationSync.getInstance(project).configurationSentToServer(staleSection)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertEquals(1, capturedNotifications.size)
-        assertEquals(120, pullDartConfiguration().get("lineLength")?.asInt)
+        settings.RIGHT_MARGIN = 120
+        applyCodeStyle()
+        assertSingleConfigurationNotification()
+
+        val updated = pullDartConfiguration()
+        assertEquals(120, updated.get("lineLength").asInt)
+        assertEquals(initial.get("inlayHints"), updated.get("inlayHints"))
+
+        applyCodeStyle()
+        assertSingleConfigurationNotification()
         assertEquals(0, refreshes)
     }
 
     fun testStartupReplyIsWrittenBeforeMarginReplay() = withDartMargin { settings ->
-        var notificationsBeforeReply: Int? = null
-        val clientType = LanguageClient::class.java
-        val client = Proxy.newProxyInstance(clientType.classLoader, arrayOf(clientType)) { _, method, _ ->
-            check(method.name == "configuration")
-            val stale = buildDartConfiguration()
-            assertEquals(80, stale.get("lineLength").asInt)
+        connectConfigurationClient {
             settings.RIGHT_MARGIN = 120
-            CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            applyCodeStyle()
             assertTrue("The startup reply is still unwritten", capturedResponses.isEmpty())
-            notificationsBeforeReply = capturedNotifications.size
-            CompletableFuture.completedFuture(listOf(stale))
-        } as LanguageClient
+            assertTrue("The replay must not overtake the reply", capturedNotifications.isEmpty())
+        }
 
-        bridgeServer.connect(client)
-        capturedListener.onResponse(
-            """{"id":"das_3","method":"lsp.handle","params":{"lspMessage":{
-              "id":7,"jsonrpc":"2.0","method":"workspace/configuration",
-              "params":{"items":[{"section":"dart"}]}}}}""",
-        )
-        assertEquals("The replay must not overtake the reply", 0, notificationsBeforeReply)
-        assertEquals(1, capturedResponses.size)
-        val result = capturedResponses.single().getAsJsonObject("result").getAsJsonObject("lspResponse")
-        assertEquals(80, result.getAsJsonArray("result").single().asJsonObject.get("lineLength").asInt)
+        assertEquals(80, pullDartConfiguration().get("lineLength").asInt)
+        assertEquals("No replay before the reply is written", 0, notificationsAtFirstReply)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertEquals(1, capturedNotifications.size)
+        assertSingleConfigurationNotification()
+
+        assertEquals(120, pullDartConfiguration().get("lineLength").asInt)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertSingleConfigurationNotification()
+        assertEquals(0, refreshes)
+    }
+
+    fun testLegacySdkPullsTheMarginWithoutReceivingNotifications() = withDartMargin { settings ->
+        setSdkVersion(oldSdkVersion)
+        connectConfigurationClient()
+        settings.RIGHT_MARGIN = 120
+        val initial = pullDartConfiguration()
+        assertEquals(120, initial.get("lineLength").asInt)
+        assertEquals(DartLspInlayHintsConfiguration.SERVER_CATEGORY_KEYS, initial.getAsJsonObject("inlayHints").keySet())
+
+        settings.RIGHT_MARGIN = 90
+        applyCodeStyle()
+        assertTrue(capturedNotifications.isEmpty())
+        assertEquals(90, pullDartConfiguration().get("lineLength").asInt)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertTrue(capturedNotifications.isEmpty())
         assertEquals(0, refreshes)
     }
 
