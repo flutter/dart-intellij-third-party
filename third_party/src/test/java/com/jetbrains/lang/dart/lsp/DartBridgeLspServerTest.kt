@@ -6,6 +6,7 @@
 package com.jetbrains.lang.dart.lsp
 
 import com.google.dart.server.AnalysisServerSocket
+import com.google.dart.server.GetTypeHierarchyConsumer
 import com.google.dart.server.Consumer
 import com.google.dart.server.DartLspWorkspaceApplyEditRequestConsumer
 import com.google.dart.server.JsonConsumer
@@ -19,15 +20,42 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import com.intellij.icons.AllIcons
+import com.intellij.ide.hierarchy.LanguageCallHierarchy
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.editor.colors.TextAttributesKey
+import com.intellij.openapi.project.Project
+import com.intellij.platform.dartlsp.api.Lsp4jServer
+import com.intellij.platform.dartlsp.api.LspServer
+import com.intellij.platform.dartlsp.api.LspServerManager
+import com.intellij.platform.dartlsp.api.LspServerState
+import com.intellij.platform.dartlsp.api.customization.LspCallHierarchySupport
+import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpDisabled
+import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpSupport
+import com.intellij.psi.search.searches.DefinitionsScopedSearch
+import com.intellij.psi.util.PsiTreeUtil
+import com.jetbrains.lang.dart.DartLanguage
+import com.jetbrains.lang.dart.psi.DartClass
+import com.jetbrains.lang.dart.sdk.DartConfigurable
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
+import com.jetbrains.lang.dart.ide.annotator.DartAnnotator
+import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
+import com.jetbrains.lang.dart.ide.actions.DartStyleAction
 import com.jetbrains.lang.dart.sdk.DartSdk
+import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import org.dartlang.analysis.server.protocol.AnalysisService
 import org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams
+import org.dartlang.analysis.server.protocol.HighlightRegionType
 import org.dartlang.analysis.server.protocol.MessageAction
 import org.dartlang.analysis.server.protocol.RequestError
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams
@@ -46,6 +74,9 @@ import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.ConfigurationItem
 import org.eclipse.lsp4j.ConfigurationParams
 import org.eclipse.lsp4j.DidChangeConfigurationParams
+import org.eclipse.lsp4j.DocumentFormattingParams
+import org.eclipse.lsp4j.DocumentRangeFormattingParams
+import org.eclipse.lsp4j.FormattingOptions
 import org.eclipse.lsp4j.DocumentHighlightKind
 import org.eclipse.lsp4j.DocumentHighlightParams
 import org.eclipse.lsp4j.DocumentSymbolParams
@@ -53,6 +84,7 @@ import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.FileRename
 import org.eclipse.lsp4j.HoverParams
 import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.InlayHintKind
 import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.InsertTextFormat
@@ -69,6 +101,7 @@ import org.eclipse.lsp4j.SemanticTokenTypes
 import org.eclipse.lsp4j.SemanticTokensLegend
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.ShowMessageRequestParams
+import org.eclipse.lsp4j.SignatureHelpParams
 import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TypeDefinitionParams
@@ -80,12 +113,24 @@ import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.jsonrpc.Launcher
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import com.jetbrains.lang.dart.highlight.DartSyntaxHighlighterColors
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer
+import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
 
@@ -97,6 +142,10 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     private val capturedResponses = CopyOnWriteArrayList<JsonObject>()
     private val capturedNotifications = CopyOnWriteArrayList<JsonObject>()
     private var capturedConsumer: Consumer? = null
+    @Volatile private var requestObserver: ((JsonObject) -> Unit)? = null
+    private var legacyHierarchyRequests = 0
+    private val legacyHierarchyArguments = CopyOnWriteArrayList<Triple<String, Int, Boolean>>()
+    private var nextRequestId = 123
 
     override fun setUp() {
         super.setUp()
@@ -121,17 +170,25 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
                 super.addResponseListener(listener)
             }
             
-            override fun generateUniqueId(): String = "123"
+            override fun search_getTypeHierarchy(file: String, offset: Int, superOnly: Boolean, consumer: GetTypeHierarchyConsumer) {
+                legacyHierarchyRequests++
+                legacyHierarchyArguments.add(Triple(file, offset, superOnly))
+                consumer.computedHierarchy(emptyList())
+            }
+
+            override fun generateUniqueId(): String = (nextRequestId++).toString()
 
             override fun isSocketOpen(): Boolean = true
 
             override fun sendRequestToServer(id: String, request: JsonObject) {
                 capturedRequests.add(request)
+                requestObserver?.invoke(request)
             }
 
             override fun sendRequestToServer(id: String, request: JsonObject, consumer: Consumer) {
                 capturedRequests.add(request)
                 capturedConsumer = consumer
+                requestObserver?.invoke(request)
             }
 
             override fun sendResponseToServer(response: JsonObject) {
@@ -181,6 +238,9 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             capturedNotifications.clear()
             capturedResponses.clear()
             capturedConsumer = null
+            requestObserver = null
+        } catch (e: Throwable) {
+            addSuppressedException(e)
         } finally {
             super.tearDown()
         }
@@ -195,6 +255,185 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             override fun start() {}
             override fun stop() {}
         }
+    }
+
+    private fun withPinnedSdkVersion(version: String, block: () -> Unit) {
+        val sdk = requireNotNull(DartSdk.getDartSdk(project)) { "Dart SDK not found" }
+        val das = DartAnalysisServerService.getInstance(project)
+        val sdkVersionField = DartSdk::class.java.getDeclaredField("myVersion").apply { isAccessible = true }
+        val dasSdkVersionField = DartAnalysisServerService::class.java.getDeclaredField("mySdkVersion").apply {
+            isAccessible = true
+        }
+        val originalSdkVersion = sdk.version
+        val originalDasVersion = dasSdkVersionField.get(das)
+        try {
+            sdkVersionField.set(sdk, version)
+            dasSdkVersionField.set(das, version)
+            block()
+        } finally {
+            sdkVersionField.set(sdk, originalSdkVersion)
+            dasSdkVersionField.set(das, originalDasVersion)
+        }
+    }
+
+    fun testStyleActionRedirectsWithoutContactingLegacyDasWhenExperimentalLspIsEnabled() {
+        myFixture.configureByText("action.dart", "void main() {}")
+        val action = DartStyleAction()
+        val context = SimpleDataContext.builder()
+            .add(CommonDataKeys.PROJECT, project)
+            .add(CommonDataKeys.EDITOR, myFixture.editor)
+            .build()
+        val event = AnActionEvent.createEvent(
+            action,
+            context,
+            null,
+            ActionPlaces.MAIN_MENU,
+            ActionUiKind.NONE,
+            null,
+        )
+        val properties = PropertiesComponent.getInstance(project)
+        try {
+            properties.setValue("dart.lsp.experimental.enabled", false, true)
+            action.update(event)
+            assertTrue(event.presentation.isVisible)
+            assertTrue(event.presentation.isEnabled)
+            properties.setValue("dart.lsp.experimental.enabled", true, true)
+            action.update(event)
+            assertTrue("Dart.DartStyle must remain visible in MainMenu", event.presentation.isVisible)
+            assertTrue("Dart.DartStyle must remain enabled when redirecting to ReformatCode", event.presentation.isEnabled)
+            action.actionPerformed(event)
+            assertTrue("The redirected action must not send legacy edit.format to DAS", capturedRequests.isEmpty())
+        } finally {
+            properties.unsetValue("dart.lsp.experimental.enabled")
+        }
+    }
+
+    fun testFormattingCapabilities() {
+        val capabilities = bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS).capabilities
+        assertEquals(true, capabilities.documentFormattingProvider?.left)
+        assertEquals(true, capabilities.documentRangeFormattingProvider?.left)
+    }
+
+    fun testFormattingTransportReturnsEditsWithoutChangingTheDocument() {
+        val file = myFixture.configureByText("format.dart", "void main(){}").virtualFile
+        val uri = DartLspServerDescriptor(project).getFileUri(file)
+        val future = bridgeServer.formatting(formattingParams(uri))
+        val params = formattingRequestParams("textDocument/formatting")
+        assertEquals(uri, params.getAsJsonObject("textDocument").get("uri").asString)
+        assertEquals(2, params.getAsJsonObject("options").size())
+        assertEquals(2, params.getAsJsonObject("options").get("tabSize").asInt)
+        assertTrue(params.getAsJsonObject("options").get("insertSpaces").asBoolean)
+
+        respondToFormatting("""[{"range":{"start":{"line":0,"character":11},"end":{"line":0,"character":11}},"newText":" "}]""")
+        val edits = future.get(5, TimeUnit.SECONDS)
+        assertEquals(1, edits.size)
+        assertEquals(Range(Position(0, 11), Position(0, 11)), edits.single().range)
+        assertEquals(" ", edits.single().newText)
+        // This is the bridge boundary, not an IDE edit-application test.
+        assertEquals("void main(){}", myFixture.editor.document.text)
+    }
+
+    fun testRangeFormattingTransportPreservesSelectionAndOptions() {
+        val selection = Range(Position(1, 2), Position(3, 4))
+        val future = bridgeServer.rangeFormatting(DocumentRangeFormattingParams().apply {
+            textDocument = TextDocumentIdentifier("file:///range.dart")
+            options = FormattingOptions(4, false)
+            range = selection
+        })
+        val params = formattingRequestParams("textDocument/rangeFormatting")
+        assertEquals("file:///range.dart", params.getAsJsonObject("textDocument").get("uri").asString)
+        assertEquals(JsonParser.parseString("""{"start":{"line":1,"character":2},"end":{"line":3,"character":4}}"""), params.get("range"))
+        val options = params.getAsJsonObject("options")
+        assertEquals(2, options.size())
+        assertEquals(4, options.get("tabSize").asInt)
+        assertFalse(options.get("insertSpaces").asBoolean)
+        respondToFormatting("[]")
+        assertTrue(future.get(5, TimeUnit.SECONDS).isEmpty())
+    }
+
+    fun testFormattingNullResponseMeansNoEdits() {
+        val future = bridgeServer.formatting(formattingParams())
+        respondToFormatting("null")
+        assertNull(future.get(5, TimeUnit.SECONDS))
+    }
+
+    fun testRangeFormattingReportsServerError() {
+        val future = bridgeServer.rangeFormatting(DocumentRangeFormattingParams().apply {
+            textDocument = TextDocumentIdentifier("file:///range.dart")
+            options = FormattingOptions(2, true)
+            range = Range(Position(0, 0), Position(1, 0))
+        })
+        capturedListener.onResponse("""{"id":"123","result":{"lspResponse":{"id":"123","error":{"code":-32603,"message":"format failed"}}}}""")
+        try {
+            future.get(5, TimeUnit.SECONDS)
+            fail("Server errors must reach the formatting caller")
+        } catch (error: java.util.concurrent.ExecutionException) {
+            val cause = error.cause as ResponseErrorException
+            assertEquals(-32603, cause.responseError.code)
+            assertEquals("format failed", cause.responseError.message)
+        }
+    }
+
+    fun testRetiredFormattingIgnoresLatePayloadWithoutDroppingAnActiveRequest() {
+        for (cancel in listOf(true, false)) {
+            val retired = bridgeServer.formatting(formattingParams())
+            val retiredId = capturedRequests.last().get("id").asString
+            val active = bridgeServer.formatting(formattingParams())
+            val activeId = capturedRequests.last().get("id").asString
+            assertFalse(retiredId == activeId)
+            val timeout = java.util.concurrent.TimeoutException("format timed out")
+            if (cancel) assertTrue(retired.cancel(true))
+            else assertTrue(retired.completeExceptionally(timeout))
+
+            // A retired response must be ignored before decoding its invalid error payload.
+            // Without completion cleanup this reaches the parser and raises a logged error.
+            capturedListener.onResponse(
+                """{"id":"$retiredId","result":{"lspResponse":{"error":{"code":{},"message":"stale response"}}}}"""
+            )
+            capturedListener.onResponse(
+                """{"id":"$activeId","result":{"lspResponse":{"result":[]}}}"""
+            )
+            assertTrue("Retiring one request must not discard another", active.get(5, TimeUnit.SECONDS).isEmpty())
+            if (cancel) assertTrue(retired.isCancelled)
+            else {
+                try {
+                    retired.get(5, TimeUnit.SECONDS)
+                    fail("A stale response must not replace the caller's timeout")
+                } catch (error: java.util.concurrent.ExecutionException) {
+                    assertSame(timeout, error.cause)
+                }
+            }
+        }
+    }
+
+    fun testShutdownRetainsOwnershipOfFormattingAndOtherPendingRequests() {
+        val hover = bridgeServer.hover(HoverParams(TextDocumentIdentifier("file:///test.dart"), Position(0, 0)))
+        val formatting = bridgeServer.formatting(formattingParams())
+        val requests = capturedRequests.filter { it.get("method")?.asString == "lsp.handle" }
+        assertEquals(2, requests.size)
+        assertFalse(requests[0].get("id") == requests[1].get("id"))
+
+        bridgeServer.shutdown().get(5, TimeUnit.SECONDS)
+
+        assertTrue(hover.isCancelled)
+        assertTrue(formatting.isCancelled)
+    }
+
+    private fun formattingParams(uri: String = "file:///test.dart") = DocumentFormattingParams().apply {
+        textDocument = TextDocumentIdentifier(uri)
+        options = FormattingOptions(2, true)
+    }
+
+    private fun formattingRequestParams(method: String): JsonObject {
+        val request = capturedRequests.single { it.get("method")?.asString == "lsp.handle" }
+        val message = request.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals(request.get("id"), message.get("id"))
+        assertEquals(method, message.get("method").asString)
+        return message.getAsJsonObject("params")
+    }
+
+    private fun respondToFormatting(result: String) {
+        capturedListener.onResponse("""{"id":"123","result":{"lspResponse":{"jsonrpc":"2.0","id":"123","result":$result}}}""")
     }
 
     fun testForwardRequest() {
@@ -384,6 +623,248 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val result = future.get(5, TimeUnit.SECONDS)
         assertNotNull(result)
         assertEquals(9123, result.port)
+    }
+
+    fun testConnectToDtdRequest() {
+        val dtdUri = "ws://127.0.0.1:9124/secret"
+        val future = bridgeServer.connectToDtd(ConnectToDtdParams(dtdUri))
+
+        val jsonObject = capturedRequests.find { it.get("method")?.asString == "lsp.handle" }
+        assertNotNull("An lsp.handle request should be sent to DAS", jsonObject)
+        assertEquals("123", jsonObject!!.get("id").asString)
+
+        val outerParams = jsonObject.getAsJsonObject("params")
+        val lspMessage = outerParams.getAsJsonObject("lspMessage")
+        assertEquals("123", lspMessage.get("id").asString)
+        assertEquals("dart/connectToDtd", lspMessage.get("method").asString)
+        val params = lspMessage.getAsJsonObject("params")
+        assertNotNull("lspMessage should include params with uri", params)
+        assertEquals(dtdUri, params.get("uri").asString)
+
+        val responseJson = """
+            {
+              "id": "123",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "123",
+                  "result": null
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(responseJson)
+
+        assertNull(future.get(5, TimeUnit.SECONDS))
+    }
+
+    fun testDescriptorLspServerListenerDoesNotEagerlyCreateDtdService() {
+        var getServiceIfCreatedCalled = false
+        var getServiceCalled = false
+        val mockProject = Proxy.newProxyInstance(
+            Project::class.java.classLoader,
+            arrayOf(Project::class.java)
+        ) { _, method, args ->
+            if (args?.firstOrNull() == DartToolingDaemonService::class.java) {
+                when (method.name) {
+                    "getServiceIfCreated" -> {
+                        getServiceIfCreatedCalled = true
+                        return@newProxyInstance null
+                    }
+                    "getService" -> {
+                        getServiceCalled = true
+                        return@newProxyInstance null
+                    }
+                }
+            }
+            if (args == null) method.invoke(project) else method.invoke(project, *args)
+        } as Project
+
+        val descriptor = DartLspServerDescriptor(mockProject)
+        val listener = descriptor.lspServerListener
+        assertNotNull("DartLspServerDescriptor should provide an LspServerListener", listener)
+
+        listener.serverInitialized(InitializeResult())
+
+        assertTrue(
+            "serverInitialized should query DartToolingDaemonService via getServiceIfCreated",
+            getServiceIfCreatedCalled
+        )
+        assertFalse(
+            "serverInitialized should not eagerly instantiate DartToolingDaemonService via getService",
+            getServiceCalled
+        )
+    }
+
+    fun testConnectToDtdIgnoresAlreadyConnectedStateError() {
+        val dtdUri = "ws://127.0.0.1:9124/secret"
+        val future = bridgeServer.connectToDtd(ConnectToDtdParams(dtdUri))
+        val request = capturedRequests.last { it.lspMethod() == "dart/connectToDtd" }
+        val requestId = request.get("id").asString
+        val lspId = request.getAsJsonObject("params").getAsJsonObject("lspMessage").get("id").asString
+
+        val responseJson = """
+            {
+              "id": "$requestId",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "$lspId",
+                  "error": {
+                    "code": -32015,
+                    "message": "Server is already connected to DTD"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(responseJson)
+
+        assertNull(future.get(5, TimeUnit.SECONDS))
+
+        // Other LSP error codes (e.g. -32603 InternalError) must still complete exceptionally.
+        val otherErrorFuture = bridgeServer.connectToDtd(ConnectToDtdParams(dtdUri))
+        val otherRequest = capturedRequests.last { it.lspMethod() == "dart/connectToDtd" }
+        val otherRequestId = otherRequest.get("id").asString
+        val otherLspId = otherRequest.getAsJsonObject("params").getAsJsonObject("lspMessage").get("id").asString
+        val otherErrorJson = """
+            {
+              "id": "$otherRequestId",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "$otherLspId",
+                  "error": {
+                    "code": -32603,
+                    "message": "Failed to connect to DTD"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(otherErrorJson)
+
+        try {
+            otherErrorFuture.get(5, TimeUnit.SECONDS)
+            fail("Expected non--32015 error to complete connectToDtd exceptionally")
+        } catch (expected: ExecutionException) {
+            assertTrue(expected.cause?.message?.contains("Failed to connect to DTD") == true)
+        }
+    }
+
+    fun testDescriptorLspServerListenerConnectsWhenDtdIsRunning() {
+        val dtdUri = "ws://127.0.0.1:9125/secret"
+        val dtdService = DartToolingDaemonService.getInstance(project)
+        val uriField = DartToolingDaemonService::class.java.getDeclaredField("uri").apply { isAccessible = true }
+        val sdk = DartSdk.getDartSdk(project)!!
+        val versionField = DartSdk::class.java.getDeclaredField("myVersion").apply { isAccessible = true }
+        val originalVersion = sdk.version
+
+        val requestSentLatch = CountDownLatch(1)
+        val skipSendRequest = AtomicBoolean(false)
+        val mockLspServer = Proxy.newProxyInstance(
+            LspServer::class.java.classLoader,
+            arrayOf(LspServer::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getState" -> LspServerState.Running
+                "sendRequestSync" -> {
+                    if (!skipSendRequest.get()) {
+                        @Suppress("UNCHECKED_CAST")
+                        val sender = args.last() as (Lsp4jServer) -> CompletableFuture<Any?>
+                        sender(bridgeServer)
+                        requestSentLatch.countDown()
+                    }
+                    null
+                }
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> null
+            }
+        } as LspServer
+
+        val mockLspServerManager = Proxy.newProxyInstance(
+            LspServerManager::class.java.classLoader,
+            arrayOf(LspServerManager::class.java)
+        ) { _, method, _ ->
+            if (method.name == "getServersForProvider") listOf(mockLspServer) else null
+        } as LspServerManager
+
+        val mockProject = Proxy.newProxyInstance(
+            Project::class.java.classLoader,
+            arrayOf(Project::class.java)
+        ) { _, method, args ->
+            when {
+                args?.firstOrNull() == DartToolingDaemonService::class.java && method.name == "getServiceIfCreated" -> dtdService
+                args?.firstOrNull() == LspServerManager::class.java && method.name == "getService" -> mockLspServerManager
+                args == null -> method.invoke(project)
+                else -> method.invoke(project, *args)
+            }
+        } as Project
+
+        try {
+            versionField.set(sdk, "3.8.0")
+            uriField.set(dtdService, dtdUri)
+
+            // If sendRequestSync returns null without invoking the sender lambda, the cached URI must be evicted.
+            skipSendRequest.set(true)
+            DartLspService.connectToDtd(mockProject, dtdUri).get(5, TimeUnit.SECONDS)
+            skipSendRequest.set(false)
+
+            val descriptor = DartLspServerDescriptor(mockProject)
+            descriptor.lspServerListener.serverInitialized(InitializeResult())
+
+            assertTrue("Expected dart/connectToDtd request to be sent", requestSentLatch.await(5, TimeUnit.SECONDS))
+            val connectRequests = capturedRequests.filter {
+                it.get("method")?.asString == "lsp.handle" &&
+                    it.getAsJsonObject("params")?.getAsJsonObject("lspMessage")?.get("method")?.asString == "dart/connectToDtd"
+            }
+            assertEquals(1, connectRequests.size)
+            assertEquals(
+                dtdUri,
+                connectRequests[0].getAsJsonObject("params").getAsJsonObject("lspMessage").getAsJsonObject("params").get("uri").asString
+            )
+
+            // Calling connectToDtd again for the same running LspServer and URI must not send a duplicate request.
+            DartLspService.connectToDtd(mockProject, dtdUri).get(5, TimeUnit.SECONDS)
+            val connectRequestsAfterDuplicate = capturedRequests.filter {
+                it.get("method")?.asString == "lsp.handle" &&
+                    it.getAsJsonObject("params")?.getAsJsonObject("lspMessage")?.get("method")?.asString == "dart/connectToDtd"
+            }
+            assertEquals(1, connectRequestsAfterDuplicate.size)
+
+            // If the in-flight request fails with a non--32015 error, the cached URI must be evicted so a retry succeeds.
+            val requestId = connectRequests[0].get("id").asString
+            capturedListener.onResponse(
+                """
+                {
+                  "id": "$requestId",
+                  "result": {
+                    "lspResponse": {
+                      "jsonrpc": "2.0",
+                      "id": "$requestId",
+                      "error": {
+                        "code": -32603,
+                        "message": "Transient DTD error"
+                      }
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+            DartLspService.connectToDtd(mockProject, dtdUri).get(5, TimeUnit.SECONDS)
+            val connectRequestsAfterRetry = capturedRequests.filter {
+                it.get("method")?.asString == "lsp.handle" &&
+                    it.getAsJsonObject("params")?.getAsJsonObject("lspMessage")?.get("method")?.asString == "dart/connectToDtd"
+            }
+            assertEquals(2, connectRequestsAfterRetry.size)
+        } finally {
+            uriField.set(dtdService, null)
+            versionField.set(sdk, originalVersion)
+        }
     }
 
     fun testForwardNotification() {
@@ -874,13 +1355,23 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val initResult = bridgeServer.initialize(org.eclipse.lsp4j.InitializeParams()).get(5, TimeUnit.SECONDS)
         val caProvider = initResult.capabilities.codeActionProvider
         assertNotNull("codeActionProvider capability must be set", caProvider)
-        assertTrue("codeActionProvider should be Either.forLeft(true)", caProvider.isLeft && caProvider.left == true)
+        assertTrue("codeActionProvider should be CodeActionOptions", caProvider.isRight)
+        assertEquals(
+            listOf(
+                org.eclipse.lsp4j.CodeActionKind.QuickFix,
+                org.eclipse.lsp4j.CodeActionKind.Refactor,
+                org.eclipse.lsp4j.CodeActionKind.Source,
+                org.eclipse.lsp4j.CodeActionKind.SourceOrganizeImports,
+            ),
+            caProvider.right.codeActionKinds,
+        )
     }
 
     fun testLspMethodExperimentalFeatures() {
         val experimentalNames = LspMethod.getExperimentalFeatures().mapNotNull { it.presentableName }
         assertTrue("Experimental features list should contain 'code actions'", experimentalNames.contains("code actions"))
         assertTrue("Experimental features list should contain 'errors and warnings'", experimentalNames.contains("errors and warnings"))
+        assertTrue("Experimental features list should contain 'signature help'", experimentalNames.contains("signature help"))
         assertFalse("DOCUMENT_HIGHLIGHT should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.DOCUMENT_HIGHLIGHT))
     }
 
@@ -907,14 +1398,195 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testInitialize_semanticTokensProvider_notAdvertisedWhenLegendNotProvided() {
+        val das = DartAnalysisServerService.getInstance(project)
+        bridgeServer.isLspHighlightingEnabled = { true }
+        bridgeServer.legendTimeoutMs = 10_000L
+
+        // 1. Enabled, server active, DAS responds to server.setClientCapabilities with no legend:
         val future = bridgeServer.initialize(InitializeParams())
-        val result = future.get(5, TimeUnit.SECONDS)
+        assertFalse(
+            "initialize() should await DAS capabilities response when highlighting is enabled and legend is pending",
+            future.isDone,
+        )
+        val jsonConsumer = requireNotNull(capturedConsumer as? JsonConsumer) {
+            "server.setClientCapabilities consumer should be captured"
+        }
+        jsonConsumer.onResponse(JsonObject(), null)
+        assertTrue("DAS legend future should complete immediately on empty capabilities response", das.semanticTokensLegendFuture.isDone)
+        assertTrue("initialize() future should complete immediately after DAS response", future.isDone)
+
+        val result = future.get(1, TimeUnit.SECONDS)
         assertNotNull(result)
         val capabilities = result.capabilities
         assertNotNull(capabilities)
         assertNull("Semantic tokens provider should not be advertised if DAS did not provide a legend", capabilities.semanticTokensProvider)
         assertFalse(bridgeServer.isSemanticTokensAdvertised)
-        assertFalse(DartAnalysisServerService.getInstance(project).isSemanticTokensAdvertised)
+        assertFalse(das.isSemanticTokensAdvertised)
+
+        // 2. Enabled, legendFuture already completed with null (legendFuture.isDone branch):
+        assertTrue(das.semanticTokensLegendFuture.isDone)
+        val cachedNullFuture = bridgeServer.initialize(InitializeParams())
+        assertTrue("initialize() should complete immediately when legendFuture is already done", cachedNullFuture.isDone)
+        val cachedNullResult = cachedNullFuture.get(1, TimeUnit.SECONDS)
+        assertNull(cachedNullResult.capabilities?.semanticTokensProvider)
+        assertFalse(bridgeServer.isSemanticTokensAdvertised)
+        assertFalse(das.isSemanticTokensAdvertised)
+
+        // 3. Enabled, server inactive (!das.isServerProcessActive fallback branch):
+        das.setServer(null)
+        assertFalse(das.isServerProcessActive)
+        assertFalse(das.semanticTokensLegendFuture.isDone)
+        val inactiveFuture = bridgeServer.initialize(InitializeParams())
+        assertTrue("initialize() should complete immediately when DAS process is inactive", inactiveFuture.isDone)
+        val inactiveResult = inactiveFuture.get(1, TimeUnit.SECONDS)
+        assertNull(inactiveResult.capabilities?.semanticTokensProvider)
+        assertFalse(bridgeServer.isSemanticTokensAdvertised)
+        assertFalse(das.isSemanticTokensAdvertised)
+    }
+
+    fun testInitialize_semanticTokensProvider_notAdvertisedWhenHighlightingDisabled() {
+        val das = DartAnalysisServerService.getInstance(project)
+        das.semanticTokensLegend = SemanticTokensLegend(listOf("class", "method"), listOf("declaration", "static"))
+        bridgeServer.isLspHighlightingEnabled = { false }
+
+        // Even when DAS already populated a valid legend, disabled highlighting must not advertise it.
+        val result = bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+        assertNull(
+            "Semantic tokens provider must not be advertised when LSP highlighting is disabled",
+            result.capabilities?.semanticTokensProvider,
+        )
+        assertFalse(bridgeServer.isSemanticTokensAdvertised)
+        assertFalse(das.isSemanticTokensAdvertised)
+
+        // When disabled and legendFuture is still pending, initialize() must short-circuit without waiting.
+        das.semanticTokensLegend = null
+        assertFalse(das.semanticTokensLegendFuture.isDone)
+        bridgeServer.legendTimeoutMs = 5_000L
+        val pendingDisabledFuture = bridgeServer.initialize(InitializeParams())
+        assertTrue("initialize() should complete immediately when LSP highlighting is disabled", pendingDisabledFuture.isDone)
+        assertNull(pendingDisabledFuture.get(1, TimeUnit.SECONDS).capabilities?.semanticTokensProvider)
+        assertFalse(das.semanticTokensLegendFuture.isDone)
+        assertFalse(bridgeServer.isSemanticTokensAdvertised)
+        assertFalse(das.isSemanticTokensAdvertised)
+    }
+
+    fun testInitialize_semanticTokensProvider_endToEndTimeoutAndLateLegend() {
+        val das = DartAnalysisServerService.getInstance(project)
+        bridgeServer.isLspHighlightingEnabled = { true }
+        bridgeServer.legendTimeoutMs = 50L
+        assertTrue("DAS process must be active to exercise the legend timeout branch", das.isServerProcessActive)
+        assertFalse(das.semanticTokensLegendFuture.isDone)
+
+        // Leave server.setClientCapabilities unanswered so initialize() hits the timeout branch end-to-end.
+        // Wait timeout (2s) is well above 50ms (flake-free) yet below DEFAULT_LEGEND_TIMEOUT_MS (3s).
+        val timedOutResult = bridgeServer.initialize(InitializeParams()).get(2, TimeUnit.SECONDS)
+        assertNotNull(timedOutResult.capabilities)
+        assertNull(
+            "Semantic tokens provider should not be advertised when legend wait times out",
+            timedOutResult.capabilities.semanticTokensProvider,
+        )
+        assertTrue(
+            "Other capabilities (e.g. hoverProvider) must still be advertised after legend timeout",
+            timedOutResult.capabilities.hoverProvider?.left == true,
+        )
+        assertFalse(bridgeServer.isSemanticTokensAdvertised)
+        assertFalse(das.isSemanticTokensAdvertised)
+        assertFalse(
+            "Shared DAS legend future must remain uncompleted after initialize() times out",
+            das.semanticTokensLegendFuture.isDone,
+        )
+
+        // Deliver the delayed DAS capabilities response and verify a subsequent initialize() picks it up.
+        val delayedConsumer = requireNotNull(capturedConsumer as? JsonConsumer) {
+            "server.setClientCapabilities consumer should be captured"
+        }
+        val lateLegendJson = JsonParser.parseString(
+            """
+            {
+              "lspCapabilities": {
+                "semanticTokensProvider": {
+                  "legend": {
+                    "tokenTypes": ["class", "method"],
+                    "tokenModifiers": ["declaration", "static"]
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        ).asJsonObject
+        delayedConsumer.onResponse(lateLegendJson, null)
+
+        assertTrue(das.semanticTokensLegendFuture.isDone)
+        val retryResult = bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+        val advertisedLegend = retryResult.capabilities?.semanticTokensProvider?.legend
+        assertNotNull("Subsequent initialize() should advertise the delayed DAS legend", advertisedLegend)
+        assertEquals(listOf("class", "method"), advertisedLegend?.tokenTypes)
+        assertEquals(listOf("declaration", "static"), advertisedLegend?.tokenModifiers)
+        assertTrue(bridgeServer.isSemanticTokensAdvertised)
+        assertTrue(das.isSemanticTokensAdvertised)
+    }
+
+    fun testInitialize_semanticTokensProvider_endToEndMalformedAndErrorResponses() {
+        val das = DartAnalysisServerService.getInstance(project)
+        bridgeServer.isLspHighlightingEnabled = { true }
+        bridgeServer.legendTimeoutMs = 10_000L
+
+        val badResponses: List<Pair<String, (JsonConsumer) -> Unit>> = listOf(
+            "non-object legend" to { consumer ->
+                consumer.onResponse(
+                    JsonParser.parseString("""{"lspCapabilities":{"semanticTokensProvider":{"legend":"invalid"}}}""").asJsonObject,
+                    null,
+                )
+            },
+            "empty tokenTypes array" to { consumer ->
+                consumer.onResponse(
+                    JsonParser.parseString(
+                        """{"lspCapabilities":{"semanticTokensProvider":{"legend":{"tokenTypes":[],"tokenModifiers":["static"]}}}}""",
+                    ).asJsonObject,
+                    null,
+                )
+            },
+            "non-string elements inside tokenTypes" to { consumer ->
+                consumer.onResponse(
+                    JsonParser.parseString(
+                        """{"lspCapabilities":{"semanticTokensProvider":{"legend":{"tokenTypes":[null,{"bad":1}]}}}}""",
+                    ).asJsonObject,
+                    null,
+                )
+            },
+            "DAS request error" to { consumer ->
+                consumer.onResponse(null, RequestError("SERVER_ERROR", "Capabilities failed", null))
+            },
+        )
+
+        for ((label, deliverResponse) in badResponses) {
+            // Pre-advertise a valid legend and re-mark DAS advertised after clearing the legend so we
+            // prove initialize() itself resets both bridge and DAS advertised flags to false.
+            das.semanticTokensLegend = SemanticTokensLegend(listOf("class"), listOf("declaration"))
+            val advertisedInit = bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+            assertNotNull("Precondition failed for '$label'", advertisedInit.capabilities?.semanticTokensProvider)
+
+            das.semanticTokensLegend = null
+            das.setSemanticTokensAdvertised(true)
+            assertTrue("Precondition failed for '$label'", bridgeServer.isSemanticTokensAdvertised)
+            assertTrue("Precondition failed for '$label'", das.isSemanticTokensAdvertised)
+            capturedConsumer = null
+            val future = bridgeServer.initialize(InitializeParams())
+            assertFalse("initialize() should wait for DAS response in '$label'", future.isDone)
+
+            val consumer = requireNotNull(capturedConsumer as? JsonConsumer) {
+                "server.setClientCapabilities consumer should be captured for '$label'"
+            }
+            deliverResponse(consumer)
+            assertTrue("DAS legend future must complete immediately for '$label'", das.semanticTokensLegendFuture.isDone)
+            assertTrue("initialize() future must complete immediately for '$label'", future.isDone)
+
+            val result = future.get(1, TimeUnit.SECONDS)
+            assertNull("Semantic tokens should not be advertised for '$label'", result.capabilities?.semanticTokensProvider)
+            assertNull("Legend should remain null for '$label'", das.semanticTokensLegend)
+            assertFalse("bridgeServer.isSemanticTokensAdvertised should reset for '$label'", bridgeServer.isSemanticTokensAdvertised)
+            assertFalse("das.isSemanticTokensAdvertised should reset for '$label'", das.isSemanticTokensAdvertised)
+        }
     }
 
     fun testInitialize_semanticTokensDynamicLegendFromDas() {
@@ -1108,6 +1780,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             // Types & Classes
             Triple(SemanticTokenTypes.Class, emptyList<String>(), DartSyntaxHighlighterColors.CLASS),
             Triple(SemanticTokenTypes.Class, listOf("constructor"), DartSyntaxHighlighterColors.CONSTRUCTOR),
+            Triple(SemanticTokenTypes.Class, listOf("constructor", SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.CONSTRUCTOR),
             Triple(SemanticTokenTypes.Class, listOf("annotation"), DartSyntaxHighlighterColors.ANNOTATION),
             Triple(SemanticTokenTypes.Enum, emptyList(), DartSyntaxHighlighterColors.ENUM),
             Triple(SemanticTokenTypes.EnumMember, emptyList(), DartSyntaxHighlighterColors.ENUM_CONSTANT),
@@ -1121,6 +1794,8 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
 
             // Methods & Constructors
             Triple(SemanticTokenTypes.Method, listOf("constructor"), DartSyntaxHighlighterColors.CONSTRUCTOR),
+            Triple(SemanticTokenTypes.Method, listOf("constructor", SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.CONSTRUCTOR),
+            Triple(SemanticTokenTypes.Method, listOf("constructor", "annotation"), DartSyntaxHighlighterColors.ANNOTATION),
             Triple(SemanticTokenTypes.Method, listOf(SemanticTokenModifiers.Static, SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.STATIC_METHOD_DECLARATION),
             Triple(SemanticTokenTypes.Method, listOf(SemanticTokenModifiers.Static), DartSyntaxHighlighterColors.STATIC_METHOD_REFERENCE),
             Triple(SemanticTokenTypes.Method, listOf("instance", SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.INSTANCE_METHOD_DECLARATION),
@@ -1152,15 +1827,20 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             Triple(SemanticTokenTypes.Variable, listOf("instance", SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.INSTANCE_FIELD_DECLARATION),
             Triple(SemanticTokenTypes.Variable, listOf("instance"), DartSyntaxHighlighterColors.INSTANCE_FIELD_REFERENCE),
             Triple(SemanticTokenTypes.Variable, listOf(SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.LOCAL_VARIABLE_DECLARATION),
+            Triple(SemanticTokenTypes.Variable, listOf(SemanticTokenModifiers.Declaration, "wildcard"), DartSyntaxHighlighterColors.LOCAL_VARIABLE_DECLARATION),
             Triple(SemanticTokenTypes.Variable, emptyList(), DartSyntaxHighlighterColors.LOCAL_VARIABLE_REFERENCE),
 
             // Parameters, Annotations, Labels, Namespaces, Keywords, Identifiers
             Triple(SemanticTokenTypes.Parameter, listOf(SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.PARAMETER_DECLARATION),
             Triple(SemanticTokenTypes.Parameter, emptyList(), DartSyntaxHighlighterColors.PARAMETER_REFERENCE),
+            Triple(SemanticTokenTypes.Parameter, listOf("label"), DartSyntaxHighlighterColors.PARAMETER_REFERENCE),
             Triple("annotation", emptyList(), DartSyntaxHighlighterColors.ANNOTATION),
             Triple("label", emptyList(), DartSyntaxHighlighterColors.LABEL),
+            Triple("label", listOf(SemanticTokenModifiers.Declaration), DartSyntaxHighlighterColors.LABEL),
             Triple(SemanticTokenTypes.Namespace, emptyList(), DartSyntaxHighlighterColors.LIBRARY_NAME),
             Triple(SemanticTokenTypes.Keyword, emptyList(), DartSyntaxHighlighterColors.KEYWORD),
+            Triple(SemanticTokenTypes.Keyword, listOf("control"), DartSyntaxHighlighterColors.KEYWORD),
+            Triple(SemanticTokenTypes.Keyword, listOf("void"), DartSyntaxHighlighterColors.KEYWORD),
             Triple("source", emptyList(), DartSyntaxHighlighterColors.IDENTIFIER),
 
             // Strings & Escapes
@@ -1177,6 +1857,179 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
 
         for ((type, modifiers, expected) in cases) {
             assertEquals("Failed for type=$type, modifiers=$modifiers", expected, DartLspSemanticTokensSupport.getTextAttributesKey(type, modifiers))
+        }
+    }
+
+    /**
+     * Drives [DartLspSemanticTokensSupport.getTextAttributesKey] from DAS's `mapping.dart`
+     * (`HighlightRegionType` -> semantic token type + modifiers) and `computer_highlights.dart`
+     * constructor overrides, asserting parity with legacy [DartAnnotator.HIGHLIGHTING_TYPE_MAP]
+     * except for documented wire-format collisions.
+     *
+     * Kept separate from [testDartLspSemanticTokensSupport_getTextAttributesKey] so this parity
+     * test can be deleted cleanly when [DartAnnotator] and [HighlightRegionType] are removed.
+     */
+    fun testDartLspSemanticTokensSupport_parityWithLegacyHighlightingTypeMap() {
+        val decl = SemanticTokenModifiers.Declaration
+        val stat = SemanticTokenModifiers.Static
+
+        // Mirrors pkg/analysis_server/lib/src/lsp/semantic_tokens/mapping.dart
+        // (highlightRegionTokenTypes + highlightRegionTokenModifiers), excluding
+        // VALID_STRING_ESCAPE (handled locally by DartAnnotator.highlightEscapeSequences and
+        // covered in testDartLspSemanticTokensSupport_getTextAttributesKey) and deprecated v1
+        // TOP_LEVEL_VARIABLE.
+        val dasMapping: Map<String, Pair<String, List<String>>> = mapOf(
+            HighlightRegionType.ANNOTATION to ("annotation" to emptyList()),
+            HighlightRegionType.CLASS to (SemanticTokenTypes.Class to emptyList()),
+            HighlightRegionType.COMMENT_BLOCK to (SemanticTokenTypes.Comment to emptyList()),
+            HighlightRegionType.COMMENT_DOCUMENTATION to (SemanticTokenTypes.Comment to listOf(SemanticTokenModifiers.Documentation)),
+            HighlightRegionType.COMMENT_END_OF_LINE to (SemanticTokenTypes.Comment to emptyList()),
+            HighlightRegionType.CONSTRUCTOR_TEAR_OFF to (SemanticTokenTypes.Method to listOf("constructor", "tearOff")),
+            HighlightRegionType.DYNAMIC_LOCAL_VARIABLE_DECLARATION to (SemanticTokenTypes.Variable to listOf(decl)),
+            HighlightRegionType.DYNAMIC_LOCAL_VARIABLE_REFERENCE to (SemanticTokenTypes.Variable to emptyList()),
+            HighlightRegionType.DYNAMIC_PARAMETER_DECLARATION to (SemanticTokenTypes.Parameter to listOf(decl)),
+            HighlightRegionType.DYNAMIC_PARAMETER_REFERENCE to (SemanticTokenTypes.Parameter to emptyList()),
+            HighlightRegionType.ENUM to (SemanticTokenTypes.Enum to emptyList()),
+            HighlightRegionType.ENUM_CONSTANT to (SemanticTokenTypes.EnumMember to emptyList()),
+            HighlightRegionType.EXTENSION to (SemanticTokenTypes.Class to listOf("extension")),
+            HighlightRegionType.EXTENSION_TYPE to (SemanticTokenTypes.Class to listOf("extensionType")),
+            HighlightRegionType.FUNCTION_TYPE_ALIAS to (SemanticTokenTypes.Type to listOf("functionTypeAlias")),
+            HighlightRegionType.IDENTIFIER_DEFAULT to ("source" to emptyList()),
+            HighlightRegionType.IMPORT_PREFIX to (SemanticTokenTypes.Variable to listOf("importPrefix")),
+            HighlightRegionType.INSTANCE_FIELD_DECLARATION to (SemanticTokenTypes.Variable to listOf(decl, "instance")),
+            HighlightRegionType.INSTANCE_FIELD_REFERENCE to (SemanticTokenTypes.Variable to listOf("instance")),
+            HighlightRegionType.INSTANCE_GETTER_DECLARATION to (SemanticTokenTypes.Property to listOf(decl, "instance")),
+            HighlightRegionType.INSTANCE_GETTER_REFERENCE to (SemanticTokenTypes.Property to listOf("instance")),
+            HighlightRegionType.INSTANCE_METHOD_DECLARATION to (SemanticTokenTypes.Method to listOf(decl, "instance")),
+            HighlightRegionType.INSTANCE_METHOD_REFERENCE to (SemanticTokenTypes.Method to listOf("instance")),
+            HighlightRegionType.INSTANCE_METHOD_TEAR_OFF to (SemanticTokenTypes.Method to listOf("instance", "tearOff")),
+            HighlightRegionType.INSTANCE_SETTER_DECLARATION to (SemanticTokenTypes.Property to listOf(decl, "instance")),
+            HighlightRegionType.INSTANCE_SETTER_REFERENCE to (SemanticTokenTypes.Property to listOf("instance")),
+            HighlightRegionType.KEYWORD to (SemanticTokenTypes.Keyword to emptyList()),
+            HighlightRegionType.LABEL to ("label" to emptyList()),
+            HighlightRegionType.LIBRARY_NAME to (SemanticTokenTypes.Namespace to emptyList()),
+            HighlightRegionType.LITERAL_BOOLEAN to ("boolean" to emptyList()),
+            HighlightRegionType.LITERAL_DOUBLE to (SemanticTokenTypes.Number to emptyList()),
+            HighlightRegionType.LITERAL_INTEGER to (SemanticTokenTypes.Number to emptyList()),
+            HighlightRegionType.LITERAL_STRING to (SemanticTokenTypes.String to emptyList()),
+            HighlightRegionType.LOCAL_FUNCTION_DECLARATION to (SemanticTokenTypes.Function to listOf(decl)),
+            HighlightRegionType.LOCAL_FUNCTION_REFERENCE to (SemanticTokenTypes.Function to emptyList()),
+            HighlightRegionType.LOCAL_FUNCTION_TEAR_OFF to (SemanticTokenTypes.Function to listOf("tearOff")),
+            HighlightRegionType.LOCAL_VARIABLE_DECLARATION to (SemanticTokenTypes.Variable to listOf(decl)),
+            HighlightRegionType.LOCAL_VARIABLE_REFERENCE to (SemanticTokenTypes.Variable to emptyList()),
+            HighlightRegionType.MIXIN to (SemanticTokenTypes.Class to listOf("mixin")),
+            HighlightRegionType.PARAMETER_DECLARATION to (SemanticTokenTypes.Parameter to listOf(decl)),
+            HighlightRegionType.PARAMETER_REFERENCE to (SemanticTokenTypes.Parameter to emptyList()),
+            HighlightRegionType.STATIC_FIELD_DECLARATION to (SemanticTokenTypes.Variable to listOf(decl, stat)),
+            HighlightRegionType.STATIC_GETTER_DECLARATION to (SemanticTokenTypes.Property to listOf(decl, stat)),
+            HighlightRegionType.STATIC_GETTER_REFERENCE to (SemanticTokenTypes.Property to listOf(stat)),
+            HighlightRegionType.STATIC_METHOD_DECLARATION to (SemanticTokenTypes.Method to listOf(decl, stat)),
+            HighlightRegionType.STATIC_METHOD_REFERENCE to (SemanticTokenTypes.Method to listOf(stat)),
+            HighlightRegionType.STATIC_METHOD_TEAR_OFF to (SemanticTokenTypes.Method to listOf(stat, "tearOff")),
+            HighlightRegionType.STATIC_SETTER_DECLARATION to (SemanticTokenTypes.Property to listOf(decl, stat)),
+            HighlightRegionType.STATIC_SETTER_REFERENCE to (SemanticTokenTypes.Property to listOf(stat)),
+            HighlightRegionType.TOP_LEVEL_FUNCTION_DECLARATION to (SemanticTokenTypes.Function to listOf(decl, stat)),
+            HighlightRegionType.TOP_LEVEL_FUNCTION_REFERENCE to (SemanticTokenTypes.Function to listOf(stat)),
+            HighlightRegionType.TOP_LEVEL_FUNCTION_TEAR_OFF to (SemanticTokenTypes.Function to listOf(stat, "tearOff")),
+            HighlightRegionType.TOP_LEVEL_GETTER_DECLARATION to (SemanticTokenTypes.Property to listOf(decl)),
+            HighlightRegionType.TOP_LEVEL_GETTER_REFERENCE to (SemanticTokenTypes.Property to emptyList()),
+            HighlightRegionType.TOP_LEVEL_SETTER_DECLARATION to (SemanticTokenTypes.Property to listOf(decl)),
+            HighlightRegionType.TOP_LEVEL_SETTER_REFERENCE to (SemanticTokenTypes.Property to emptyList()),
+            HighlightRegionType.TOP_LEVEL_VARIABLE_DECLARATION to (SemanticTokenTypes.Variable to listOf(decl, stat)),
+            HighlightRegionType.TYPE_ALIAS to (SemanticTokenTypes.Type to listOf("typeAlias")),
+            HighlightRegionType.TYPE_NAME_DYNAMIC to (SemanticTokenTypes.Type to emptyList()),
+            HighlightRegionType.TYPE_PARAMETER to (SemanticTokenTypes.TypeParameter to emptyList()),
+            HighlightRegionType.UNRESOLVED_INSTANCE_MEMBER_REFERENCE to ("source" to emptyList()),
+        )
+
+        // Regions in DartAnnotator.HIGHLIGHTING_TYPE_MAP that are not in mapping.dart directly:
+        // - CONSTRUCTOR: emitted directly in computer_highlights.dart as (class, [constructor]),
+        //   (method, [constructor]), or (method, [constructor, declaration]).
+        // - BUILT_IN: superseded in computer_highlights.dart by KEYWORD.
+        val directComputerHighlightsMappings: Map<String, List<Pair<String, List<String>>>> = mapOf(
+            HighlightRegionType.CONSTRUCTOR to listOf(
+                SemanticTokenTypes.Class to listOf("constructor"),
+                SemanticTokenTypes.Method to listOf("constructor"),
+                SemanticTokenTypes.Method to listOf("constructor", decl),
+            ),
+            HighlightRegionType.BUILT_IN to listOf(
+                SemanticTokenTypes.Keyword to emptyList(),
+            ),
+        )
+
+        // Documented wire-format collisions where DAS emits identical (type, modifiers) to another region
+        // (see DartLspSemanticTokensSupport comments in DartLspServerDescriptor.kt).
+        val documentedWireFormatGaps: Map<String, TextAttributesKey> = mapOf(
+            HighlightRegionType.INSTANCE_SETTER_DECLARATION to DartSyntaxHighlighterColors.INSTANCE_GETTER_DECLARATION,
+            HighlightRegionType.INSTANCE_SETTER_REFERENCE to DartSyntaxHighlighterColors.INSTANCE_GETTER_REFERENCE,
+            HighlightRegionType.STATIC_SETTER_DECLARATION to DartSyntaxHighlighterColors.STATIC_GETTER_DECLARATION,
+            HighlightRegionType.STATIC_SETTER_REFERENCE to DartSyntaxHighlighterColors.STATIC_GETTER_REFERENCE,
+            HighlightRegionType.TOP_LEVEL_SETTER_DECLARATION to DartSyntaxHighlighterColors.TOP_LEVEL_GETTER_DECLARATION,
+            HighlightRegionType.TOP_LEVEL_SETTER_REFERENCE to DartSyntaxHighlighterColors.TOP_LEVEL_GETTER_REFERENCE,
+            HighlightRegionType.DYNAMIC_LOCAL_VARIABLE_DECLARATION to DartSyntaxHighlighterColors.LOCAL_VARIABLE_DECLARATION,
+            HighlightRegionType.DYNAMIC_LOCAL_VARIABLE_REFERENCE to DartSyntaxHighlighterColors.LOCAL_VARIABLE_REFERENCE,
+            HighlightRegionType.DYNAMIC_PARAMETER_DECLARATION to DartSyntaxHighlighterColors.PARAMETER_DECLARATION,
+            HighlightRegionType.DYNAMIC_PARAMETER_REFERENCE to DartSyntaxHighlighterColors.PARAMETER_REFERENCE,
+            HighlightRegionType.TOP_LEVEL_VARIABLE_DECLARATION to DartSyntaxHighlighterColors.STATIC_FIELD_DECLARATION,
+            HighlightRegionType.UNRESOLVED_INSTANCE_MEMBER_REFERENCE to DartSyntaxHighlighterColors.IDENTIFIER,
+        )
+
+        val legacyMap = DartAnnotator.getHighlightingTypeMap()
+
+        // Every entry in DartAnnotator.HIGHLIGHTING_TYPE_MAP must be accounted for above, and the
+        // mapping tables themselves must stay consistent and non-overlapping.
+        assertEmpty(
+            "dasMapping and directComputerHighlightsMappings must be disjoint",
+            dasMapping.keys intersect directComputerHighlightsMappings.keys,
+        )
+        assertEmpty(
+            "All documentedWireFormatGaps entries must exist in dasMapping",
+            documentedWireFormatGaps.keys - dasMapping.keys,
+        )
+        val unaccounted = legacyMap.keys - dasMapping.keys - directComputerHighlightsMappings.keys
+        assertEmpty(
+            "All DartAnnotator.HIGHLIGHTING_TYPE_MAP entries must be covered by the DAS mapping parity table",
+            unaccounted,
+        )
+
+        // Verify parity for all mapping.dart regions (including null lexer-delegated comment/literal regions).
+        for ((regionType, tokenTuple) in dasMapping) {
+            val (tokenType, modifiers) = tokenTuple
+            val lspKey = DartLspSemanticTokensSupport.getTextAttributesKey(tokenType, modifiers)
+            val legacyKey = legacyMap[regionType]?.let { TextAttributesKey.find(it) }
+            val expectedGapKey = documentedWireFormatGaps[regionType]
+            if (expectedGapKey != null) {
+                assertNotNull("Documented gap $regionType should exist in legacy HIGHLIGHTING_TYPE_MAP", legacyKey)
+                assertFalse(
+                    "Documented wire-format gap $regionType now matches legacy key $legacyKey; remove it from documentedWireFormatGaps",
+                    legacyKey == lspKey,
+                )
+                assertEquals(
+                    "Unexpected fallback key for wire-format gap $regionType ($tokenType, $modifiers)",
+                    expectedGapKey,
+                    lspKey,
+                )
+            } else {
+                assertEquals(
+                    "LSP semantic token mapping for $regionType ($tokenType, $modifiers) drifted from DartAnnotator.HIGHLIGHTING_TYPE_MAP",
+                    legacyKey,
+                    lspKey,
+                )
+            }
+        }
+
+        // Verify parity for computer_highlights.dart direct overrides (CONSTRUCTOR, BUILT_IN).
+        for ((regionType, tuples) in directComputerHighlightsMappings) {
+            val legacyKey = requireNotNull(legacyMap[regionType]?.let { TextAttributesKey.find(it) }) {
+                "$regionType should be present in DartAnnotator.HIGHLIGHTING_TYPE_MAP"
+            }
+            for ((tokenType, modifiers) in tuples) {
+                assertEquals(
+                    "Direct computer_highlights.dart mapping for $regionType ($tokenType, $modifiers) drifted from legacy",
+                    legacyKey,
+                    DartLspSemanticTokensSupport.getTextAttributesKey(tokenType, modifiers),
+                )
+            }
         }
     }
 
@@ -1222,10 +2075,9 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertNotNull(mockClient.publishedDiagnostics)
         assertEquals(fileUri, mockClient.publishedDiagnostics?.uri)
         assertEquals(1, mockClient.publishedDiagnostics?.diagnostics?.size)
-
-        // Also check that DartAnalysisServerService processed the diagnostic
-        val errorsHash = DartAnalysisServerService.getInstance(project).getFilePathsWithErrorsHash()
-        assertNotSame(0, errorsHash)
+        val publishedDiag = mockClient.publishedDiagnostics?.diagnostics?.first()
+        assertEquals("invalid_assignment", publishedDiag?.code?.left)
+        assertEquals("A value of type 'String' can't be assigned to a variable of type 'int'.", publishedDiag?.message)
     }
 
     fun testPublishClosingLabelsNotification() {
@@ -1269,8 +2121,11 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         // 1. Simulate the reverse notification arriving from DAS over the bridge
         capturedListener.onResponse(notificationJson)
 
-        // 2. Verify DartAnalysisServerService / DartServerData processed and stored the label
-        val closingLabels = DartLspClosingLabelsService.getInstance(project).getClosingLabels(testFile.virtualFile)
+        // 2. Verify DartBridgeLspServer forwarded the notification to the LSP client proxy
+        val published = mockClient.publishedClosingLabels
+        assertNotNull("dart/textDocument/publishClosingLabels should be forwarded to client", published)
+        assertEquals(fileUri, published?.uri)
+        val closingLabels = published?.labels ?: emptyList()
         assertEquals(1, closingLabels.size)
         assertEquals("MyWidget", closingLabels[0].label)
         assertEquals(2, closingLabels[0].range?.start?.line)
@@ -1319,6 +2174,256 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertTrue(result.isRight)
         assertEquals(1, result.right.size)
         assertEquals("file://target.dart", result.right[0].targetUri)
+    }
+
+    fun testImplementationEnabledPreservesLegacyHierarchy() {
+        checkImplementationRouting(true, 1)
+    }
+
+    fun testImplementationDisabledPreservesLegacyHierarchy() {
+        checkImplementationRouting(false, 1)
+    }
+
+    private fun checkImplementationRouting(enabled: Boolean, expectedLegacyRequests: Int) {
+        val previous = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, enabled)
+            val file = myFixture.configureByText("source.dart", "class Source {}")
+            val declaration = requireNotNull(PsiTreeUtil.findChildOfType(file, DartClass::class.java))
+            DefinitionsScopedSearch.search(declaration).findAll()
+            assertEquals(expectedLegacyRequests, legacyHierarchyRequests)
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previous)
+        }
+    }
+
+    fun testDefinitionResponseAfterSocketCloseMatchesExistingRpcFailure() {
+        checkResponseAfterLocalSocketClose("textDocument/definition")
+    }
+
+    private fun checkResponseAfterLocalSocketClose(method: String) {
+        val executor = Executors.newCachedThreadPool()
+        val bridge = DartBridgeLspServer(project)
+        val dasRequest = CompletableFuture<JsonObject>()
+        val requestHandled = CompletableFuture<RequestMessage>()
+        val attempts = CopyOnWriteArrayList<ResponseMessage>()
+        val failures = CopyOnWriteArrayList<RuntimeException>()
+        val failedWrites = CountDownLatch(2)
+        val records = CopyOnWriteArrayList<java.util.logging.LogRecord>()
+        val logger = java.util.logging.Logger.getLogger(org.eclipse.lsp4j.jsonrpc.RemoteEndpoint::class.java.name)
+        val previousFilter = logger.filter
+        var clientFuture: CompletableFuture<*>? = null
+        capturedRequests.clear()
+        requestObserver = { request -> if (request.lspMethod() == method) dasRequest.complete(request) }
+        // Consume only the log caused by this fixture's captured write exception, not unrelated errors.
+        // The default RemoteEndpoint exception handler remains installed and still creates the error response.
+        logger.filter = java.util.logging.Filter { record ->
+            val expected = failures.firstOrNull()
+            if (expected != null && generateSequence(record.thrown) { it.cause }.any { it === expected }) {
+                records.add(record)
+                false
+            } else previousFilter?.isLoggable(record) ?: true
+        }
+        try {
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                listener.soTimeout = 10000
+                Socket().use { clientSocket ->
+                    clientSocket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), listener.localPort), 5000)
+                    listener.accept().use { serverSocket ->
+                        val server = Launcher.Builder<LanguageClient>().setLocalService(bridge)
+                            .setRemoteInterface(LanguageClient::class.java).setExecutorService(executor)
+                            .setInput(serverSocket.getInputStream()).setOutput(serverSocket.getOutputStream())
+                            .wrapMessages { consumer -> MessageConsumer { message ->
+                                if (message is ResponseMessage) attempts.add(message)
+                                try {
+                                    consumer.consume(message)
+                                } catch (e: RuntimeException) {
+                                    if (message is ResponseMessage) {
+                                        failures.add(e)
+                                        failedWrites.countDown()
+                                    }
+                                    throw e // Let the real future chain attempt its error response.
+                                }
+                                if (message is RequestMessage && message.method == method) requestHandled.complete(message)
+                            } }.create()
+                        val client = Launcher.Builder<DartLanguageServer>().setLocalService(mockClient)
+                            .setRemoteInterface(DartLanguageServer::class.java).setExecutorService(executor)
+                            .setInput(clientSocket.getInputStream()).setOutput(clientSocket.getOutputStream()).create()
+                        bridge.connect(server.remoteProxy)
+                        server.startListening()
+                        client.startListening()
+                        clientFuture = client.remoteProxy.textDocumentService.definition(
+                            org.eclipse.lsp4j.DefinitionParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 6)))
+                        val request = dasRequest.get(5, TimeUnit.SECONDS)
+                        // Completion after consume proves handleRequest has installed thenAccept/exceptionally.
+                        val rpc = requestHandled.get(5, TimeUnit.SECONDS)
+                        assertEquals(method, rpc.method)
+                        assertEquals(method, request.lspMethod())
+                        assertEquals(1, capturedRequests.size)
+                        val pending = DartBridgeLspServer::class.java.getDeclaredField("pendingRequests")
+                            .apply { isAccessible = true }.get(bridge) as Map<*, *>
+                        val dasId = request.get("id").asString
+                        assertTrue(pending.containsKey(dasId))
+                        assertFalse(requireNotNull(clientFuture).isDone)
+                        assertEmpty(attempts)
+                        serverSocket.close() // Local close, not a peer FIN: the retained output stream must fail its next write.
+                        assertTrue(serverSocket.isClosed)
+                        completeEmptyNavigationResponse(request)
+                        assertTrue("$method must reach both actual response writes", failedWrites.await(5, TimeUnit.SECONDS))
+                        assertFalse(pending.containsKey(dasId))
+                        assertEquals(listOf(rpc.id, rpc.id), attempts.map { it.id })
+                        assertNull(attempts[0].error)
+                        assertNotNull(attempts[0].result)
+                        assertEquals(ResponseErrorCode.InternalError.value, attempts[1].error.code)
+                        assertEquals(2, failures.size)
+                        for ((index, failure) in failures.withIndex()) {
+                            val socketFailure = generateSequence<Throwable>(failure) { it.cause }
+                                .filterIsInstance<java.net.SocketException>().single()
+                            assertEquals("Socket closed", socketFailure.message)
+                            assertTrue(failure.stackTrace.any {
+                                it.className == "org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer" && it.methodName == "consume"
+                            })
+                            assertTrue(failure.stackTrace.any {
+                                it.className == "org.eclipse.lsp4j.jsonrpc.RemoteEndpoint" && it.methodName.contains("handleRequest")
+                            })
+                            println("$method rpcId=${rpc.id} dasId=$dasId responseAttempt=${index + 1} error=${attempts[index].error?.code}")
+                            failure.printStackTrace(System.out)
+                        }
+                        assertEquals(1, records.size)
+                        assertEquals(java.util.logging.Level.SEVERE, records.single().level)
+                        assertSame(failures[0], generateSequence(records.single().thrown) { it.cause }
+                            .first { it === failures[0] })
+                    }
+                }
+            }
+        } finally {
+            // Settle locally without attempting a cancellation notification on the closed transport.
+            clientFuture?.completeExceptionally(java.util.concurrent.CancellationException("Diagnostic transport closed"))
+            requestObserver = null
+            bridge.stop()
+            executor.shutdownNow()
+            try {
+                assertTrue("Close diagnostic threads must terminate", executor.awaitTermination(10, TimeUnit.SECONDS))
+            } finally {
+                logger.filter = previousFilter
+            }
+        }
+    }
+
+    private fun JsonObject.lspMethod(): String? {
+        val params = getAsJsonObject("params") ?: return null
+        return (params.getAsJsonObject("lspMessage") ?: params.getAsJsonObject("lspNotification"))?.get("method")?.asString
+    }
+
+    private fun completeEmptyNavigationResponse(request: JsonObject) {
+        val id = request.get("id").asString
+        capturedListener.onResponse("""{"id":"$id","result":{"lspResponse":{"jsonrpc":"2.0","id":"$id","result":[]}}}""")
+    }
+
+    fun testSuperEnabledWithoutServerDoesNotRequestLegacyHierarchy() {
+        checkSuperRouting(true)
+    }
+
+    fun testSuperDisabledPreservesLegacyHierarchy() {
+        checkSuperRouting(false)
+    }
+
+    private fun checkSuperRouting(enabled: Boolean) {
+        val previous = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, enabled)
+            val file = myFixture.configureByText("source.dart", "class Sou<caret>rce {}")
+            assertEmpty("No hierarchy work should precede the action", legacyHierarchyArguments)
+            com.jetbrains.lang.dart.ide.actions.DartServerGotoSuperHandler().invoke(project, myFixture.editor, file)
+            if (enabled) {
+                assertEquals(0, legacyHierarchyRequests)
+                assertEmpty(legacyHierarchyArguments)
+            } else {
+                // Routing, not supplier invocation count, is the legacy action's contract.
+                assertTrue("OFF must request legacy hierarchy", legacyHierarchyArguments.isNotEmpty())
+                val expected = Triple(DartAnalysisServerService.getInstance(project).getFileUri(file.virtualFile), 6, true)
+                assertTrue("Unexpected legacy requests: $legacyHierarchyArguments", legacyHierarchyArguments.all { it == expected })
+            }
+            assertFalse("Neither OFF nor ON without a server may send a custom Super request", capturedRequests.any {
+                it.get("method")?.asString == "lsp.handle" &&
+                    it.getAsJsonObject("params")?.getAsJsonObject("lspMessage")?.get("method")?.asString == "dart/textDocument/super"
+            })
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previous)
+        }
+    }
+
+    fun testCanceledSuperActionDoesNotRequestLegacyHierarchy() {
+        val previous = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+            val file = myFixture.configureByText("source.dart", "class Sou<caret>rce {}")
+            val editor = myFixture.editor
+            ApplicationManager.getApplication().executeOnPooledThread {
+                val indicator = com.intellij.openapi.progress.EmptyProgressIndicator()
+                try {
+                    com.intellij.openapi.progress.ProgressManager.getInstance().runProcess(Runnable {
+                        indicator.cancel()
+                        com.jetbrains.lang.dart.ide.actions.DartServerGotoSuperHandler().invoke(project, editor, file)
+                    }, indicator)
+                    fail("Canceled Super action must propagate cancellation")
+                } catch (_: com.intellij.openapi.progress.ProcessCanceledException) {
+                    // The action must not convert cancellation into legacy navigation.
+                }
+            }.get(5, TimeUnit.SECONDS)
+            assertEquals(0, legacyHierarchyRequests)
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previous)
+        }
+    }
+
+    fun testSuperRequestReturnsOneNativeLocation() {
+        val params = org.eclipse.lsp4j.TextDocumentPositionParams(TextDocumentIdentifier("file:///source.dart"), Position(2, 17))
+        val future = bridgeServer.getSuper(params)
+        val request = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" })
+        val message = request.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals("dart/textDocument/super", message.get("method").asString)
+        assertEquals("file:///source.dart", message.getAsJsonObject("params").getAsJsonObject("textDocument").get("uri").asString)
+        assertEquals(2, message.getAsJsonObject("params").getAsJsonObject("position").get("line").asInt)
+        assertEquals(17, message.getAsJsonObject("params").getAsJsonObject("position").get("character").asInt)
+        capturedListener.onResponse("""
+            {"id":"123","result":{"lspResponse":{"jsonrpc":"2.0","id":"123","result":
+              {"uri":"file:///parent.dart","range":{"start":{"line":1,"character":7},"end":{"line":1,"character":13}}}
+            }}}
+        """.trimIndent())
+        val result = requireNotNull(future.get(5, TimeUnit.SECONDS))
+        assertEquals("file:///parent.dart", result.uri)
+        assertEquals(Position(1, 7), result.range.start)
+        assertEquals(0, legacyHierarchyRequests)
+    }
+
+    fun testSuperNullResultDoesNotRequestLegacyHierarchy() {
+        val future = bridgeServer.getSuper(org.eclipse.lsp4j.TextDocumentPositionParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 0)))
+        capturedListener.onResponse("""
+            {"id":"123","result":{"lspResponse":{"jsonrpc":"2.0","id":"123","result":null}}}
+        """.trimIndent())
+        assertNull(future.get(5, TimeUnit.SECONDS))
+        assertEquals(0, legacyHierarchyRequests)
+    }
+
+    fun testSuperUnsupportedAndErrorResponsesDoNotRequestLegacyHierarchy() {
+        for (code in listOf(-32601, -32603)) {
+            val future = bridgeServer.getSuper(org.eclipse.lsp4j.TextDocumentPositionParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 0)))
+            val request = capturedRequests.last { it.lspMethod() == "dart/textDocument/super" }
+            val requestId = request.get("id").asString
+            val lspId = request.getAsJsonObject("params").getAsJsonObject("lspMessage").get("id").asString
+            capturedListener.onResponse("""
+                {"id":"$requestId","result":{"lspResponse":{"jsonrpc":"2.0","id":"$lspId",
+                "error":{"code":$code,"message":"Unavailable"}}}}
+            """.trimIndent())
+            try {
+                future.get(5, TimeUnit.SECONDS)
+                fail("The public LSP client must receive the error")
+            } catch (e: java.util.concurrent.ExecutionException) {
+                assertTrue(e.cause is org.eclipse.lsp4j.jsonrpc.ResponseErrorException)
+            }
+        }
+        assertEquals(0, legacyHierarchyRequests)
     }
 
     // --- Hierarchy ---
@@ -2135,54 +3240,150 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testIsLspHighlightingEnabled() {
-        val properties = PropertiesComponent.getInstance(project)
-        val sdk = DartSdk.getDartSdk(project)
-        assertNotNull(sdk)
-        val versionField = DartSdk::class.java.getDeclaredField("myVersion").apply { isAccessible = true }
-        val originalVersion = sdk!!.version
+        val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
         try {
-            properties.setValue("dart.lsp.experimental.enabled", true, true)
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+            withPinnedSdkVersion("3.15.0") {
+                assertTrue("Expected highlighting enabled on SDK 3.15.0", DartAnalysisServerService.isLspHighlightingEnabled(project))
+            }
+            withPinnedSdkVersion("3.13.0") {
+                assertFalse("Expected highlighting disabled on SDK 3.13.0", DartAnalysisServerService.isLspHighlightingEnabled(project))
+            }
 
-            versionField.set(sdk, "3.15.0")
-            assertTrue("Expected highlighting enabled on SDK 3.15.0", DartAnalysisServerService.isLspHighlightingEnabled(project))
-
-            versionField.set(sdk, "3.13.0")
-            assertFalse("Expected highlighting disabled on SDK 3.13.0", DartAnalysisServerService.isLspHighlightingEnabled(project))
-
-            properties.setValue("dart.lsp.experimental.enabled", false, true)
-            versionField.set(sdk, "3.15.0")
-            assertFalse("Expected highlighting disabled when experimental setting is false", DartAnalysisServerService.isLspHighlightingEnabled(project))
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+            withPinnedSdkVersion("3.15.0") {
+                assertFalse(
+                    "Expected highlighting disabled when experimental setting is false",
+                    DartAnalysisServerService.isLspHighlightingEnabled(project),
+                )
+            }
         } finally {
-            properties.unsetValue("dart.lsp.experimental.enabled")
-            versionField.set(sdk, originalVersion)
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
         }
     }
 
     fun testIsLspHighlightingActive() {
-        val properties = PropertiesComponent.getInstance(project)
+        val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
         val das = DartAnalysisServerService.getInstance(project)
         try {
-            properties.setValue("dart.lsp.experimental.enabled", true, true)
-            // Initially before bridge initialization or legend advertisement:
-            assertFalse(das.isSemanticTokensAdvertised)
-            assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
 
-            // Simulate advertisement:
-            das.setSemanticTokensAdvertised(true)
-            val sdk = DartSdk.getDartSdk(project)
-            assertNotNull(sdk)
-            val isSufficient = DartAnalysisServerService.isDartSdkVersionSufficientForLspHighlighting(sdk!!.version)
-            assertEquals(isSufficient, DartAnalysisServerService.isLspHighlightingActive(project))
+            withPinnedSdkVersion("3.15.0") {
+                // Before semantic tokens advertisement: inactive even with sufficient SDK and flag on.
+                assertFalse(das.isSemanticTokensAdvertised)
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
 
-            // When experimental LSP is disabled, highlighting is not active even if advertised:
-            properties.setValue("dart.lsp.experimental.enabled", false, true)
-            assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                // After advertisement with sufficient SDK and experimental flag on: active.
+                das.setSemanticTokensAdvertised(true)
+                assertTrue(DartAnalysisServerService.isLspHighlightingActive(project))
 
-            // Reset back:
-            das.setSemanticTokensAdvertised(false)
-            assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                // Experimental flag off: inactive even when advertised on sufficient SDK.
+                DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+                assertTrue(DartAnalysisServerService.isLspHighlightingActive(project))
+            }
+
+            // Exact minimum SDK boundary vs. one dev version below minimum while still advertised:
+            withPinnedSdkVersion("3.15.0-67.0.dev") {
+                assertTrue(DartAnalysisServerService.isLspHighlightingActive(project))
+            }
+            withPinnedSdkVersion("3.15.0-66.0.dev") {
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+            }
+
+            // Resetting advertisement on sufficient SDK deactivates highlighting:
+            withPinnedSdkVersion("3.15.0") {
+                das.setSemanticTokensAdvertised(false)
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+            }
         } finally {
-            properties.unsetValue("dart.lsp.experimental.enabled")
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
+            das.setSemanticTokensAdvertised(false)
+        }
+    }
+
+    fun testAnalysisSetSubscriptions_omitsHighlightsOnlyWhenLspHighlightingActive() {
+        val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        val das = DartAnalysisServerService.getInstance(project)
+        val expectedAlwaysSubscribed = listOf(
+            AnalysisService.NAVIGATION,
+            AnalysisService.OVERRIDES,
+            AnalysisService.OUTLINE,
+            AnalysisService.IMPLEMENTED,
+            AnalysisService.CLOSING_LABELS,
+        )
+
+        fun lastSubscriptionsObject(): JsonObject {
+            val req = requireNotNull(
+                capturedRequests.lastOrNull { it.get("method")?.asString == "analysis.setSubscriptions" },
+            ) { "Expected an analysis.setSubscriptions request to be sent to DAS" }
+            return req.getAsJsonObject("params").getAsJsonObject("subscriptions")
+        }
+
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+
+            withPinnedSdkVersion("3.15.0") {
+                // 1. Before semantic tokens are advertised (inactive): HIGHLIGHTS must be included.
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                capturedRequests.clear()
+                das.updateSubscriptions()
+                val inactiveSubs = lastSubscriptionsObject()
+                assertTrue("HIGHLIGHTS should be subscribed when LSP highlighting is inactive", inactiveSubs.has(AnalysisService.HIGHLIGHTS))
+                for (service in expectedAlwaysSubscribed) {
+                    assertTrue("$service should remain subscribed", inactiveSubs.has(service))
+                }
+
+                // 2. Initialize bridge with a valid legend on SDK 3.15.0 (uses real isLspHighlightingEnabled):
+                //    setSemanticTokensAdvertised(true) automatically re-syncs subscriptions without HIGHLIGHTS.
+                das.semanticTokensLegend = SemanticTokensLegend(listOf("class", "method"), listOf("declaration"))
+                capturedRequests.clear()
+                bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+                assertTrue(DartAnalysisServerService.isLspHighlightingActive(project))
+                val activeSubs = lastSubscriptionsObject()
+                assertFalse("HIGHLIGHTS must be omitted when LSP highlighting is active", activeSubs.has(AnalysisService.HIGHLIGHTS))
+                for (service in expectedAlwaysSubscribed) {
+                    assertTrue("$service should remain subscribed while LSP highlighting is active", activeSubs.has(service))
+                }
+
+                // 3. Disabling experimental LSP re-includes HIGHLIGHTS on updateSubscriptions().
+                DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                capturedRequests.clear()
+                das.updateSubscriptions()
+                val disabledSubs = lastSubscriptionsObject()
+                assertTrue(
+                    "HIGHLIGHTS should be restored when experimental LSP is disabled",
+                    disabledSubs.has(AnalysisService.HIGHLIGHTS),
+                )
+
+                // 4. Re-enabling experimental LSP and stopping the bridge automatically restores HIGHLIGHTS.
+                DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+                assertTrue(DartAnalysisServerService.isLspHighlightingActive(project))
+                capturedRequests.clear()
+                bridgeServer.stop()
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                val stoppedSubs = lastSubscriptionsObject()
+                assertTrue(
+                    "HIGHLIGHTS should be restored automatically when bridgeServer.stop() clears advertisement",
+                    stoppedSubs.has(AnalysisService.HIGHLIGHTS),
+                )
+            }
+
+            // 5. Insufficient SDK version still includes HIGHLIGHTS even if advertised is toggled true.
+            withPinnedSdkVersion("3.15.0-66.0.dev") {
+                capturedRequests.clear()
+                das.setSemanticTokensAdvertised(true)
+                assertFalse(DartAnalysisServerService.isLspHighlightingActive(project))
+                val oldSdkSubs = lastSubscriptionsObject()
+                assertTrue(
+                    "HIGHLIGHTS should stay subscribed when SDK version is below minimum",
+                    oldSdkSubs.has(AnalysisService.HIGHLIGHTS),
+                )
+            }
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
             das.setSemanticTokensAdvertised(false)
         }
     }
@@ -2206,12 +3407,144 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertEquals(legend, das.semanticTokensLegendFuture.get())
     }
 
-    private class MockLanguageClient : LanguageClient {
+    fun testInitializeCapabilitiesIncludesSignatureHelpOptions() {
+        val initResult = bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+        val signatureHelpOptions = initResult.capabilities.signatureHelpProvider
+        assertNotNull("signatureHelpProvider capability must be set", signatureHelpOptions)
+        assertEquals(listOf("(", ","), signatureHelpOptions.triggerCharacters)
+        assertEquals(listOf(","), signatureHelpOptions.retriggerCharacters)
+    }
+
+    fun testSignatureHelpRequest() {
+        val params = SignatureHelpParams(TextDocumentIdentifier("file:///test.dart"), Position(1, 10))
+        val future = bridgeServer.signatureHelp(params)
+
+        val jsonObject = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" }) {
+            "An lsp.handle request should be sent to DAS"
+        }
+        assertEquals("123", jsonObject.get("id")?.asString)
+
+        val lspMessage = jsonObject.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals("textDocument/signatureHelp", lspMessage.get("method").asString)
+
+        val responseJson = """
+            {
+              "id": "123",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "123",
+                  "result": {
+                    "signatures": [
+                      {
+                        "label": "someFn(int a, String b)",
+                        "parameters": [
+                          { "label": "int a" },
+                          { "label": "String b" }
+                        ]
+                      }
+                    ],
+                    "activeSignature": 0,
+                    "activeParameter": 1
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(responseJson)
+
+        val result = future.get(5, TimeUnit.SECONDS)
+        assertNotNull(result)
+        assertEquals(1, result.signatures.size)
+        assertEquals("someFn(int a, String b)", result.signatures[0].label)
+        assertEquals(2, result.signatures[0].parameters.size)
+        assertEquals("int a", result.signatures[0].parameters[0].label.left)
+        assertEquals("String b", result.signatures[0].parameters[1].label.left)
+        assertEquals(0, result.activeSignature)
+        assertEquals(1, result.activeParameter)
+    }
+
+    fun testSignatureHelpRequestWithNullResult() {
+        val params = SignatureHelpParams(TextDocumentIdentifier("file:///test.dart"), Position(0, 0))
+        val future = bridgeServer.signatureHelp(params)
+
+        val jsonObject = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" }) {
+            "An lsp.handle request should be sent to DAS"
+        }
+        assertEquals("123", jsonObject.get("id")?.asString)
+
+        val responseJson = """
+            {
+              "id": "123",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "123",
+                  "result": null
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(responseJson)
+
+        val result = future.get(5, TimeUnit.SECONDS)
+        assertNull(result)
+    }
+
+    fun testDescriptorSignatureHelpCustomizer() {
+        val properties = PropertiesComponent.getInstance(project)
+        val descriptor = DartLspServerDescriptor(project)
+        try {
+            properties.setValue("dart.lsp.experimental.enabled", true, true)
+            assertTrue(descriptor.lspCustomization.signatureHelpCustomizer is LspSignatureHelpSupport)
+
+            properties.setValue("dart.lsp.experimental.enabled", false, true)
+            assertSame(LspSignatureHelpDisabled, descriptor.lspCustomization.signatureHelpCustomizer)
+        } finally {
+            properties.unsetValue("dart.lsp.experimental.enabled")
+        }
+    }
+
+    fun testDescriptorCallHierarchyCustomizerAlwaysEnabled() {
+        val properties = PropertiesComponent.getInstance(project)
+        val descriptor = DartLspServerDescriptor(project)
+        try {
+            properties.setValue("dart.lsp.experimental.enabled", true, true)
+            assertTrue(descriptor.lspCustomization.callHierarchyCustomizer is LspCallHierarchySupport)
+
+            properties.setValue("dart.lsp.experimental.enabled", false, true)
+            assertTrue(descriptor.lspCustomization.callHierarchyCustomizer is LspCallHierarchySupport)
+        } finally {
+            properties.unsetValue("dart.lsp.experimental.enabled")
+        }
+    }
+
+    fun testCallHierarchyProviderResolvesToLsp() {
+        assertEmpty(
+            "Legacy Dart-specific callHierarchyProvider should no longer be registered",
+            LanguageCallHierarchy.INSTANCE.allForLanguage(DartLanguage.INSTANCE)
+        )
+        val providerClassNames = LanguageCallHierarchy.INSTANCE.allForLanguageOrAny(DartLanguage.INSTANCE)
+            .map { it.javaClass.name }
+        assertTrue(
+            "Expected LspCallHierarchyProvider for Dart, got: $providerClassNames",
+            providerClassNames.contains("com.intellij.platform.dartlsp.impl.features.hierarchy.call.LspCallHierarchyProvider")
+        )
+    }
+
+    private class MockLanguageClient : DartLanguageClient {
         var publishedDiagnostics: PublishDiagnosticsParams? = null
+        var publishedClosingLabels: DartPublishClosingLabelsParams? = null
         var lastApplyWorkspaceEditParams: ApplyWorkspaceEditParams? = null
         var applyEditResult: ApplyWorkspaceEditResponse = ApplyWorkspaceEditResponse(true)
         var lastConfigurationParams: ConfigurationParams? = null
         var configurationResult: List<Any?> = emptyList()
+
+        override fun publishClosingLabels(params: DartPublishClosingLabelsParams) {
+            publishedClosingLabels = params
+        }
 
         override fun applyEdit(params: ApplyWorkspaceEditParams?): CompletableFuture<ApplyWorkspaceEditResponse> {
             lastApplyWorkspaceEditParams = params

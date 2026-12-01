@@ -82,7 +82,7 @@ public class VmService extends VmServiceBase {
   /**
    * The minor version number of the protocol supported by this client.
    */
-  public static final int versionMinor = 11;
+  public static final int versionMinor = 13;
 
   /**
    * The [addBreakpoint] RPC is used to add a breakpoint at a specific line of some script.
@@ -556,6 +556,17 @@ public class VmService extends VmServiceBase {
    * @param libraryFilters This parameter is optional and may be null.
    */
   public void getSourceReport(String isolateId, List<SourceReportKind> reports, String scriptId, Integer tokenPos, Integer endTokenPos, Boolean forceCompile, Boolean reportLines, List<String> libraryFilters, GetSourceReportConsumer consumer) {
+    getSourceReport(isolateId, reports, scriptId, tokenPos, endTokenPos, forceCompile, reportLines, libraryFilters, null, consumer);
+  }
+
+  /**
+   * Generates source reports for the isolate.
+   * @param librariesAlreadyCompiled Optional library URIs for which the VM should skip forced
+   * compilation, even when forceCompile is true. Pass null to omit this parameter.
+   */
+  public void getSourceReport(String isolateId, List<SourceReportKind> reports, String scriptId, Integer tokenPos, Integer endTokenPos,
+                              Boolean forceCompile, Boolean reportLines, List<String> libraryFilters, List<String> librariesAlreadyCompiled,
+                              GetSourceReportConsumer consumer) {
     final JsonObject params = new JsonObject();
     params.addProperty("isolateId", isolateId);
     params.add("reports", convertIterableToJsonArray(reports));
@@ -565,6 +576,7 @@ public class VmService extends VmServiceBase {
     if (forceCompile != null) params.addProperty("forceCompile", forceCompile);
     if (reportLines != null) params.addProperty("reportLines", reportLines);
     if (libraryFilters != null) params.add("libraryFilters", convertIterableToJsonArray(libraryFilters));
+    if (librariesAlreadyCompiled != null) params.add("librariesAlreadyCompiled", convertIterableToJsonArray(librariesAlreadyCompiled));
     request("getSourceReport", params, consumer);
   }
 
@@ -755,11 +767,15 @@ public class VmService extends VmServiceBase {
   }
 
   /**
-   * The [reloadSources] RPC is used to perform a hot reload of an Isolate's sources.
-   * @param force This parameter is optional and may be null.
-   * @param pause This parameter is optional and may be null.
-   * @param rootLibUri This parameter is optional and may be null.
-   * @param packagesUri This parameter is optional and may be null.
+   * The [reloadSources] RPC is used to perform a hot reload of the sources of all isolates in the
+   * same isolate group as the isolate specified by [isolateId].
+   * @param force When true, all sources are reloaded regardless of modification time. This
+   * parameter is optional and may be null.
+   * @param pause This parameter is deprecated and has no effect. It is optional and may be null.
+   * @param rootLibUri The new URI for the isolate group's root library. This parameter is optional
+   * and may be null.
+   * @param packagesUri The new URI for the isolate group's package map. This parameter is optional
+   * and may be null.
    */
   public void reloadSources(String isolateId, Boolean force, Boolean pause, String rootLibUri, String packagesUri, ReloadSourcesConsumer consumer) {
     final JsonObject params = new JsonObject();
@@ -772,7 +788,8 @@ public class VmService extends VmServiceBase {
   }
 
   /**
-   * The [reloadSources] RPC is used to perform a hot reload of an Isolate's sources.
+   * The [reloadSources] RPC is used to perform a hot reload of the sources of all isolates in the
+   * same isolate group as the isolate specified by [isolateId].
    */
   public void reloadSources(String isolateId, ReloadSourcesConsumer consumer) {
     final JsonObject params = new JsonObject();
@@ -1250,6 +1267,10 @@ public class VmService extends VmServiceBase {
       }
       if (responseType.equals("TypeArguments")) {
         ((GetObjectConsumer) consumer).received(new TypeArguments(json));
+        return;
+      }
+      if (responseType.equals("TypeParameters")) {
+        ((GetObjectConsumer) consumer).received(new TypeParameters(json));
         return;
       }
     }
