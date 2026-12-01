@@ -17,10 +17,19 @@ import com.intellij.codeInsight.hints.declarative.DeclarativeInlayHintsSettings
 import com.intellij.openapi.components.service
 import com.intellij.openapi.vfs.VirtualFile
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
+import com.intellij.application.options.CodeStyle
+import com.intellij.psi.codeStyle.CodeStyleSettingsManager
+import com.intellij.psi.codeStyle.CommonCodeStyleSettings
+import com.intellij.testFramework.PlatformTestUtil
+import com.jetbrains.lang.dart.DartLanguage
+import org.eclipse.lsp4j.ConfigurationItem
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.hints.DartTypesInlayHintsProvider
 import org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams
 import org.dartlang.analysis.server.protocol.MessageAction
+import com.google.dart.server.ResponseListener
+import org.eclipse.lsp4j.services.LanguageClient
+import java.lang.reflect.Proxy
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -41,6 +50,8 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
 
     private val state = DartLspConfigurationPushState()
     private val capturedNotifications = CopyOnWriteArrayList<JsonObject>()
+    private val capturedResponses = CopyOnWriteArrayList<JsonObject>()
+    private lateinit var capturedListener: ResponseListener
     private lateinit var bridgeServer: DartBridgeLspServer
     private lateinit var stubServer: RemoteAnalysisServerImpl
 
@@ -57,6 +68,15 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
         stubServer = object : RemoteAnalysisServerImpl(createStubSocket()) {
             override fun isSocketOpen(): Boolean = true
             override fun generateUniqueId(): String = "das_1"
+
+            override fun addResponseListener(listener: ResponseListener) {
+                capturedListener = listener
+                super.addResponseListener(listener)
+            }
+
+            override fun sendResponseToServer(response: JsonObject) {
+                capturedResponses.add(response)
+            }
 
             override fun sendNotificationToServer(notification: JsonObject) {
                 if (sendingNotificationsFails) throw IllegalStateException("the server is gone")
@@ -150,10 +170,88 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
             .set(manager, connection)
     }
 
-    private fun currentSection() = DartLspInlayHintsConfiguration.buildDartSection()
+    private fun currentSection() = DartLspWorkspaceConfiguration.buildDartSection(project)
 
     /** Hands the server the settings as they are right now, the way answering its pull does. */
     private fun serverReadsTheSettings() = state.configurationSentToServer(currentSection())
+
+    private fun buildDartConfiguration(): JsonObject =
+        DartLspServerDescriptor(project).getWorkspaceConfiguration(ConfigurationItem().apply { section = "dart" }) as JsonObject
+
+    private fun pullDartConfiguration(): JsonObject = buildDartConfiguration().also {
+        DartLspConfigurationSync.getInstance(project).configurationSentToServer(it)
+    }
+
+    private fun withDartMargin(test: (CommonCodeStyleSettings) -> Unit) {
+        val settings = CodeStyle.getSettings(project).getCommonSettings(DartLanguage.INSTANCE)
+        val previousMargin = settings.RIGHT_MARGIN
+        try {
+            settings.RIGHT_MARGIN = 80
+            test(settings)
+        } finally {
+            settings.RIGHT_MARGIN = previousMargin
+        }
+    }
+
+    fun testApplyingDartMarginNotifiesWithoutAnInlayHintsCycle() = withDartMargin { settings ->
+        val initial = pullDartConfiguration()
+        settings.RIGHT_MARGIN = 120
+        CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+        assertEquals(1, capturedNotifications.size)
+        val notification = capturedNotifications.single().getAsJsonObject("params").getAsJsonObject("lspNotification")
+        assertEquals("workspace/didChangeConfiguration", notification.get("method").asString)
+        val updated = pullDartConfiguration()
+        assertEquals(80, initial.get("lineLength")?.asInt)
+        assertEquals(120, updated.get("lineLength")?.asInt)
+        assertEquals(initial.get("inlayHints"), updated.get("inlayHints"))
+        assertEquals(0, refreshes)
+    }
+
+    fun testApplyingDartMarginWhileFirstPullIsOutstandingIsNotLost() = withDartMargin { settings ->
+        val staleSection = currentSection().apply { addProperty("lineLength", 80) }
+        settings.RIGHT_MARGIN = 120
+        CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertTrue(capturedNotifications.isEmpty())
+
+        DartLspConfigurationSync.getInstance(project).configurationSentToServer(staleSection)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals(1, capturedNotifications.size)
+        assertEquals(120, pullDartConfiguration().get("lineLength")?.asInt)
+        assertEquals(0, refreshes)
+    }
+
+    fun testStartupReplyIsWrittenBeforeMarginReplay() = withDartMargin { settings ->
+        var notificationsBeforeReply: Int? = null
+        val clientType = LanguageClient::class.java
+        val client = Proxy.newProxyInstance(clientType.classLoader, arrayOf(clientType)) { _, method, _ ->
+            check(method.name == "configuration")
+            val stale = buildDartConfiguration()
+            assertEquals(80, stale.get("lineLength").asInt)
+            settings.RIGHT_MARGIN = 120
+            CodeStyleSettingsManager.getInstance(project).notifyCodeStyleSettingsChanged()
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertTrue("The startup reply is still unwritten", capturedResponses.isEmpty())
+            notificationsBeforeReply = capturedNotifications.size
+            CompletableFuture.completedFuture(listOf(stale))
+        } as LanguageClient
+
+        bridgeServer.connect(client)
+        capturedListener.onResponse(
+            """{"id":"das_3","method":"lsp.handle","params":{"lspMessage":{
+              "id":7,"jsonrpc":"2.0","method":"workspace/configuration",
+              "params":{"items":[{"section":"dart"}]}}}}""",
+        )
+        assertEquals("The replay must not overtake the reply", 0, notificationsBeforeReply)
+        assertEquals(1, capturedResponses.size)
+        val result = capturedResponses.single().getAsJsonObject("result").getAsJsonObject("lspResponse")
+        assertEquals(80, result.getAsJsonArray("result").single().asJsonObject.get("lineLength").asInt)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertEquals(1, capturedNotifications.size)
+        assertEquals(0, refreshes)
+    }
 
     private fun enableTypeHints() {
         DeclarativeInlayHintsSettings.getInstance()

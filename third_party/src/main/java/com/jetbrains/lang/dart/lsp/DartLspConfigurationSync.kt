@@ -63,7 +63,7 @@ class DartLspConfigurationSync(private val project: Project) {
         val bridgeServer = project.serviceIfCreated<DartBridgeLspServerManager>()?.bridgeServer
         if (bridgeServer != null) {
             if (!DartAnalysisServerService.getInstance(project).isLspConfigurationNotificationSupported) return
-            if (!state.beginPush(DartLspInlayHintsConfiguration.buildDartSection())) return
+            if (!state.beginPush(DartLspWorkspaceConfiguration.buildDartSection(project))) return
 
             // The settings stay empty: the server ignores them and pulls workspace/configuration.
             val sent = bridgeServer.forwardNotification(DID_CHANGE_CONFIGURATION, DidChangeConfigurationParams(JsonObject()))
@@ -76,7 +76,7 @@ class DartLspConfigurationSync(private val project: Project) {
             ?.filter { it.state == LspServerState.Running }
             .orEmpty()
         if (runningServers.isNotEmpty()) {
-            if (!state.beginPush(DartLspInlayHintsConfiguration.buildDartSection())) return
+            if (!state.beginPush(DartLspWorkspaceConfiguration.buildDartSection(project))) return
 
             for (server in runningServers) {
                 server.sendNotification {
@@ -89,7 +89,7 @@ class DartLspConfigurationSync(private val project: Project) {
         // There is no server while no LSP client is connected, and then there are no inlay hints to
         // get wrong either, so the next request cycle can try again.
         if (!DartAnalysisServerService.getInstance(project).isLspConfigurationNotificationSupported) return
-        if (!state.beginPush(DartLspInlayHintsConfiguration.buildDartSection())) return
+        if (!state.beginPush(DartLspWorkspaceConfiguration.buildDartSection(project))) return
         state.pushFailed()
     }
 
@@ -99,6 +99,17 @@ class DartLspConfigurationSync(private val project: Project) {
      */
     fun configurationSentToServer(section: JsonObject) {
         if (state.configurationSentToServer(section)) refreshInlayHints()
+        // Apply may have happened after this section was built but before it was recorded.
+        // Recheck from the recorded baseline so that the first pull cannot swallow that change.
+        if (section.has(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY)) scheduleLineLengthReconciliation()
+    }
+
+    internal fun scheduleLineLengthReconciliation() {
+        ApplicationManager.getApplication().invokeLater({
+            if (state.hasLineLengthChanged(DartLspWorkspaceConfiguration.lineLength(project))) {
+                pushConfigurationIfChanged()
+            }
+        }, ModalityState.nonModal(), project.disposed)
     }
 
     /**
@@ -173,6 +184,11 @@ internal class DartLspConfigurationPushState {
         return true
     }
 
+    fun hasLineLengthChanged(current: Int): Boolean = synchronized(lock) {
+        val last = lastSentSection?.get(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY) ?: return false
+        last.asInt != current
+    }
+
     /** Takes back a [beginPush] whose notification never went out. */
     fun pushFailed() = synchronized(lock) {
         pendingSection = null
@@ -196,7 +212,8 @@ internal class DartLspConfigurationPushState {
         val previousSection = lastSentSection
         lastSentSection = section
         pendingSection = null
-        return previousSection != null && previousSection != section
+        val hintsKey = DartLspInlayHintsConfiguration.INLAY_HINTS_KEY
+        return previousSection != null && previousSection.get(hintsKey) != section.get(hintsKey)
     }
 
     /** Forgets what the server knew; the next server has to read the settings again. */
