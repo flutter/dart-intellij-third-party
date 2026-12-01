@@ -16,6 +16,7 @@ import com.google.gson.reflect.TypeToken
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ex.ApplicationManagerEx
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.project.Project
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.logging.PluginLogger
@@ -284,7 +285,12 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
 
     private fun handleApplyEdit(client: LanguageClient?, dasRequestId: String?, msgObj: JsonObject) {
         val paramsObj = msgObj.get("params")
-        val params = GSON.fromJson(paramsObj, ApplyWorkspaceEditParams::class.java)
+        val params = try {
+            GSON.fromJson(paramsObj, ApplyWorkspaceEditParams::class.java)
+        } catch (e: Throwable) {
+            logger.warn("Failed to parse workspace/applyEdit params", e)
+            null
+        }
         val lspId = msgObj.get("id")
 
         val future = if (!stopped.get() && client != null && params != null) {
@@ -445,7 +451,9 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         }
         das.updateClientCapabilities(true)
         if (stopped.get()) {
-            das.updateClientCapabilities(false)
+            if (!project.isDisposed) {
+                das.updateClientCapabilities()
+            }
             return CompletableFuture.failedFuture(shuttingDownException())
         }
         val legendFuture = das.semanticTokensLegendFuture
@@ -508,9 +516,8 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
             }
             das.setSemanticTokensAdvertised(advertised)
             if (stopped.get()) {
-                if (advertised) {
-                    das.setSemanticTokensAdvertised(false)
-                }
+                val currentAdvertised = !project.isDisposed && project.serviceIfCreated<DartBridgeLspServerManager>()?.isSemanticTokensAdvertised == true
+                das.isSemanticTokensAdvertised = currentAdvertised
                 throw shuttingDownException()
             }
             InitializeResult(capabilities)
