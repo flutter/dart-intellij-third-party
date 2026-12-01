@@ -95,7 +95,6 @@ import org.eclipse.lsp4j.TextDocumentClientCapabilities
 import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import javax.swing.Icon
 
-private const val DART_CONFIGURATION_SECTION = "dart"
 
 /**
  * Configuration descriptor that defines how the JetBrains LSP client communicates with the Dart Bridge server.
@@ -140,10 +139,8 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
     override fun createInitializationOptions(): Any = mapOf("closingLabels" to true)
 
     override fun getWorkspaceConfiguration(item: ConfigurationItem): Any? {
-        if (item.section == DART_CONFIGURATION_SECTION) {
-            return DartLspInlayHintsConfiguration.buildDartSection().also { dartSection ->
-                DartLspConfigurationSync.getInstance(project).configurationSentToServer(dartSection)
-            }
+        if (item.section == DartLspWorkspaceConfiguration.SECTION) {
+            return DartLspWorkspaceConfiguration.buildDartSection(project)
         }
         return super.getWorkspaceConfiguration(item)
     }

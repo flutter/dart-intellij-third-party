@@ -18,6 +18,8 @@ import com.google.gson.JsonObject
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServer
 import com.jetbrains.lang.dart.lsp.DartLspInlayHintsConfiguration
+import com.intellij.application.options.CodeStyle
+import com.jetbrains.lang.dart.DartLanguage
 import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor
 import com.jetbrains.lang.dart.sdk.DartSdk
 import org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams
@@ -295,6 +297,24 @@ class DartLspWorkspaceConfigurationTest : DartCodeInsightFixtureTestCase() {
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspInlayHintsConfiguration(""))
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspInlayHintsConfiguration("3.14.0-257.0.dev"))
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspInlayHintsConfiguration("3.13.0"))
+    }
+
+    fun testWorkspaceConfigurationCarriesTheDartCodeStyleMargin() {
+        val settings = CodeStyle.getSettings(project).getCommonSettings(DartLanguage.INSTANCE)
+        val previousMargin = settings.RIGHT_MARGIN
+        try {
+            settings.RIGHT_MARGIN = 120
+            val descriptor = DartLspServerDescriptor(project)
+            answerTo("""{ "section": "dart" }""", StubLanguageClient { section ->
+                descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { this.section = section })
+            })
+
+            val result = lspResponse().getAsJsonArray("result").single().asJsonObject
+            assertEquals(120, result.get("lineLength")?.asInt)
+            assertTrue(result.get("inlayHints").isJsonObject)
+        } finally {
+            settings.RIGHT_MARGIN = previousMargin
+        }
     }
 
     fun testDartLspServerDescriptorSuppliesTheInlayHintSettings() {
