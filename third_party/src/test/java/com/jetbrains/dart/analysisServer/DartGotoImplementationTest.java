@@ -130,7 +130,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
         }
     }
 
-    public void testResolvedMethodCallAtIdentifierEndUsesOriginalCaret() {
+    public void testResolvedMethodCallAtIdentifierEndUsesAdjustedCaret() {
         final boolean previous = DartConfigurable.isExperimentalLspFeaturesEnabled(getProject());
         try {
             DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
@@ -169,7 +169,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                         params.getAsJsonObject("textDocument").get("uri").getAsString());
                     final var position = params.getAsJsonObject("position");
                     assertEquals(2, position.get("line").getAsInt());
-                    assertEquals("void main(Worker worker) { worker.work".length(), position.get("character").getAsInt());
+                    assertEquals("void main(Worker worker) { worker.work".length() - 1, position.get("character").getAsInt());
                 }
                 assertFalse("LSP action must not request legacy hierarchy", requests.stream()
                     .anyMatch(request -> "search.getTypeHierarchy".equals(request.get("method").getAsString())));
@@ -205,7 +205,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                     if (request.has("method")) requests.add(request);
                 };
                 das.addRequestListener(listener);
-                final int caretColumn = myFixture.getCaretOffset() - myFixture.getEditor().getDocument().getLineStartOffset(2);
+                final int adjustedColumn = myFixture.getCaretOffset() - 1 - myFixture.getEditor().getDocument().getLineStartOffset(2);
                 try {
                     final var data = doTestInner(enabled ? 1 : 2);
                     final var names = Arrays.stream(data.targets)
@@ -232,8 +232,8 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                                 params.getAsJsonObject("textDocument").get("uri").getAsString());
                             final var position = params.getAsJsonObject("position");
                             assertEquals(2, position.get("line").getAsInt());
-                            // Preserve the actual caret, not a guessed minus-one correction.
-                            assertEquals(caretColumn, position.get("character").getAsInt());
+                            // The platform lookup steps back into the identifier at its end.
+                            assertEquals(adjustedColumn, position.get("character").getAsInt());
                         }
                         assertFalse("LSP action must not request legacy hierarchy", requests.stream()
                             .anyMatch(request -> "search.getTypeHierarchy".equals(request.get("method").getAsString())));

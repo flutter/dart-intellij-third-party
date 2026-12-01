@@ -48,9 +48,10 @@ public class DartTargetElementEvaluator extends TargetElementEvaluatorEx2 {
         DartConfigurable.isExperimentalLspFeaturesEnabled(file.getProject())) {
       // Rich Dart references resolve before the platform's POM lookup (IJPL-255205).
       // Reuse that lookup, including its capability/customizer checks; do not manufacture a Dart target.
-      final PsiElement leaf = file.findElementAt(TargetElementUtil.adjustOffset(file, editor.getDocument(), offset));
+      final int adjustedOffset = TargetElementUtil.adjustOffset(file, editor.getDocument(), offset);
+      final PsiElement leaf = file.findElementAt(adjustedOffset);
       if (leaf != null) {
-        final PsiElement target = TargetElementUtil.getInstance().getNamedElement(leaf, offset - leaf.getTextRange().getStartOffset());
+        final PsiElement target = TargetElementUtil.getInstance().getNamedElement(leaf, adjustedOffset - leaf.getTextRange().getStartOffset());
         if (target instanceof PomTargetPsiElement pom && pom.getTarget() instanceof LspGotoImplementationTarget) {
           return target;
         }
