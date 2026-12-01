@@ -1759,7 +1759,7 @@ def apply_implementation_navigation_backport(base_dir):
                 "  open val goToTypeDefinitionCustomizer: LspGoToTypeDefinitionCustomizer = LspGoToTypeDefinitionSupport()\n" + IMPLEMENTATION_CUSTOMIZATION)
     insert_once(source + "impl/LspRequestExecutor.kt", "import org.eclipse.lsp4j.ImplementationParams\n",
                 "import org.eclipse.lsp4j.LocationLink\n",
-                "import org.eclipse.lsp4j.LocationLink\nimport org.eclipse.lsp4j.ImplementationParams\n")
+                "import org.eclipse.lsp4j.ImplementationParams\nimport org.eclipse.lsp4j.LocationLink\n")
     insert_once(source + "impl/LspRequestExecutor.kt", "fun getImplementations(",
                 "  @RequiresBackgroundThread\n  internal fun getWorkspaceSymbolsCaching",
                 IMPLEMENTATION_REQUEST + "  @RequiresBackgroundThread\n  internal fun getWorkspaceSymbolsCaching")

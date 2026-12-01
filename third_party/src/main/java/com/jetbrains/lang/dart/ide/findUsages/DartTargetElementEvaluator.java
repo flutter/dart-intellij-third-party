@@ -8,14 +8,14 @@ package com.jetbrains.lang.dart.ide.findUsages;
 import com.intellij.codeInsight.TargetElementEvaluatorEx2;
 import com.intellij.codeInsight.TargetElementUtil;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.Project;
 import com.intellij.platform.dartlsp.impl.features.navigation.LspGotoImplementationTarget;
 import com.intellij.pom.PomTargetPsiElement;
-import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
-import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.intellij.psi.PsiReference;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
+import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
