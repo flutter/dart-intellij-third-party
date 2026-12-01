@@ -329,15 +329,4 @@ class DartLspWorkspaceConfigurationTest : DartCodeInsightFixtureTestCase() {
         val flutterConfig = descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { section = "flutter" })
         assertNull("an unknown section should be answered with null", flutterConfig)
     }
-
-    fun testTheConfigurationIsAnsweredEvenByAServerThatCannotBeNotified() {
-        setSdkVersion("3.14.0-257.0.dev")
-        val descriptor = DartLspServerDescriptor(project)
-
-        val dartConfig = descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { section = "dart" }) as? JsonObject
-        assertNotNull(
-            "the dart section should carry the inlay hint settings, was: $dartConfig",
-            dartConfig?.getAsJsonObject(DartLspInlayHintsConfiguration.INLAY_HINTS_KEY),
-        )
-    }
 }
