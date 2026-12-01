@@ -419,7 +419,9 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
       DartProblemsView.getInstance(myProject).clearAll();
       if (DartAnalysisServerService.isLspPublishDiagnosticsEnabled(myProject)) {
         // Diagnostics published while the bridge is down are lost; have DAS re-send them once the LSP client reconnects.
-        bridgeManager.requestReanalyzeOnNextClientInitialize();
+        if (bridgeManager != null) {
+          bridgeManager.requestReanalyzeOnNextClientInitialize();
+        }
       }
       else {
         dasService.updateClientCapabilities(false);
@@ -428,7 +430,9 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
       }
       dasService.updateSubscriptions();
       DaemonCodeAnalyzer.getInstance(myProject).restart("Dart settings changed");
-      bridgeManager.startBridgeServer();
+      if (bridgeManager != null) {
+        bridgeManager.startBridgeServer();
+      }
     }
 
     reset(); // because we rely on remembering initial state
