@@ -5,7 +5,7 @@
 ### Changed
 
 ### Removed
-- Legacy Bazel and `dart.projects.without.pubspec` support (#877)
+- Legacy Bazel and `dart.projects.without.pubspec` support (#884)
 
 ### Fixed
 
