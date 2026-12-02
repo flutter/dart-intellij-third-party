@@ -15,11 +15,11 @@ import com.google.dart.server.internal.remote.RemoteAnalysisServerImpl
 import com.google.dart.server.internal.remote.RequestSink
 import com.google.dart.server.internal.remote.ResponseStream
 import com.google.gson.JsonObject
+import com.intellij.application.options.CodeStyle
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
+import com.jetbrains.lang.dart.DartLanguage
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServer
 import com.jetbrains.lang.dart.lsp.DartLspInlayHintsConfiguration
-import com.intellij.application.options.CodeStyle
-import com.jetbrains.lang.dart.DartLanguage
 import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor
 import com.jetbrains.lang.dart.sdk.DartSdk
 import org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams
