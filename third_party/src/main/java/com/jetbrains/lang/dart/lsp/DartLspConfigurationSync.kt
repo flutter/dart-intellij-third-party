@@ -83,14 +83,9 @@ class DartLspConfigurationSync(private val project: Project) {
                     it.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(JsonObject()))
                 }
             }
-            return
         }
-
-        // There is no server while no LSP client is connected, and then there are no inlay hints to
-        // get wrong either, so the next request cycle can try again.
-        if (!DartAnalysisServerService.getInstance(project).isLspConfigurationNotificationSupported) return
-        if (!state.beginPush(DartLspWorkspaceConfiguration.buildDartSection(project))) return
-        state.pushFailed()
+        // With no connected server there is nothing to notify. Its initial pull will read the
+        // current settings, so do not query an SDK version that may not be initialized yet.
     }
 
     /**
@@ -101,7 +96,7 @@ class DartLspConfigurationSync(private val project: Project) {
         if (state.configurationSentToServer(section)) refreshInlayHints()
         // Apply may have happened after this section was built but before it was recorded.
         // Recheck from the recorded baseline so that the first pull cannot swallow that change.
-        if (section.has(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY)) scheduleLineLengthReconciliation()
+        scheduleLineLengthReconciliation()
     }
 
     internal fun scheduleLineLengthReconciliation() {
@@ -184,9 +179,9 @@ internal class DartLspConfigurationPushState {
         return true
     }
 
-    fun hasLineLengthChanged(current: Int): Boolean = synchronized(lock) {
-        val last = lastSentSection?.get(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY) ?: return false
-        last.asInt != current
+    fun hasLineLengthChanged(current: Int?): Boolean = synchronized(lock) {
+        val sentSection = lastSentSection ?: return false
+        sentSection.get(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY)?.asInt != current
     }
 
     /** Takes back a [beginPush] whose notification never went out. */
