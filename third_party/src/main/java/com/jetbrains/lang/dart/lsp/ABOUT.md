@@ -23,9 +23,15 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   Dart Analysis tool window and Project View.
 - `DartLspClosingLabelsService` (with `DartPublishClosingLabelsParams`, `DartLspClosingLabel`):
   project service that holds closing labels published over LSP.
-- `DartLspConfigurationSync` (with internal `DartLspConfigurationPushState`): keeps the server's
-  `dart` configuration in sync with the Dart inlay-hint settings.
-- `DartLspInlayHintsConfiguration`: maps Dart inlay-hint checkboxes to the `dart` configuration section.
+- `DartLspConfigurationSync` (with internal `DartLspConfigurationPushState`): tracks the last
+  `dart` section sent to the server and requests another pull when the settings change.
+- `DartLspWorkspaceConfiguration`: builds the `dart` section with `inlayHints` and the IDE's Dart
+  `lineLength`. It omits a negative margin so Dart can use its own default. A valid
+  `formatter.page_width` in `analysis_options.yaml` still takes precedence.
+- `DartLspInlayHintsConfiguration`: maps Dart inlay-hint checkboxes to the `inlayHints` object.
+- `DartLspCodeStyleListener.kt`: defines the application and project listeners that check each open
+  project's effective Dart margin when code style changes. A project-bus event may not reach the
+  application listener even when other projects share the edited scheme.
 - `DartLspInlayHintSupport`: `LspInlayHintSupport` that filters server hints by kind.
 - `LspMethod`: enum of supported LSP methods and their experimental flags.
 
@@ -39,6 +45,9 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
 
 ## Side Effects
 - Opens a loopback `ServerSocket` on a dynamic port and serves JSON-RPC in-process.
-- Sends `workspace/didChangeConfiguration` when the Dart inlay-hint settings drift from what
-  the server last read. Drift is detected before each inlay-hint request cycle
-  (`DartLspInlayHintSupport.shouldAskServerForInlayHints`), since the settings publish no change event.
+- Sends `workspace/didChangeConfiguration` when the Dart line length or inlay hints differ from
+  the last reply. Code style listeners check on Apply; hint settings are checked before each hint
+  request because those settings publish no change event. The bridge sends this notification only
+  on Dart SDK `3.14.0-258.0.dev` and later.
+- The bridge records the section after sending the reply, then rechecks the margin so an Apply
+  during the initial pull is not lost. Only a change to `inlayHints` refreshes the hint cache.
