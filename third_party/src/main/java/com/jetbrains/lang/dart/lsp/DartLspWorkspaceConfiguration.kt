@@ -14,11 +14,12 @@ internal object DartLspWorkspaceConfiguration {
     const val SECTION = "dart"
     const val LINE_LENGTH_KEY = "lineLength"
 
-    fun lineLength(project: Project): Int =
-        CodeStyle.getSettings(project).getCommonSettings(DartLanguage.INSTANCE).RIGHT_MARGIN
+    // A negative Dart-specific margin is not a width. Let the formatter select its default.
+    fun lineLength(project: Project): Int? =
+        CodeStyle.getSettings(project).getCommonSettings(DartLanguage.INSTANCE).RIGHT_MARGIN.takeIf { it >= 0 }
 
     fun buildDartSection(project: Project): JsonObject =
         DartLspInlayHintsConfiguration.buildDartSection().apply {
-            addProperty(LINE_LENGTH_KEY, lineLength(project))
+            lineLength(project)?.let { addProperty(LINE_LENGTH_KEY, it) }
         }
 }
