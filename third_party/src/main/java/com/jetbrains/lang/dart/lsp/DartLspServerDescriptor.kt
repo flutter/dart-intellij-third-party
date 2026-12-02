@@ -102,7 +102,16 @@ import javax.swing.Icon
  *    `startProcess = false` tells the platform that the server is already running internally, so it only needs to connect.
  * 3. The LSP feature customizations (e.g. enabling/disabling hover support dynamically based on settings).
  */
-class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor(project, "Dart (Bridge)") {
+class DartLspServerDescriptor private constructor(
+    project: Project,
+    private val usesBridge: Boolean,
+) : ProjectWideLspServerDescriptor(project, "Dart (Bridge)") {
+
+    constructor(project: Project) : this(project, usesBridge = false)
+
+    companion object {
+        internal fun forBridge(project: Project) = DartLspServerDescriptor(project, usesBridge = true)
+    }
 
     override val lsp4jServerClass: Class<out Lsp4jServer> = DartLanguageServer::class.java
 
@@ -133,7 +142,12 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
 
     override fun getWorkspaceConfiguration(item: ConfigurationItem): Any? {
         if (item.section == DartLspWorkspaceConfiguration.SECTION) {
-            return DartLspWorkspaceConfiguration.buildDartSection(project)
+            val section = DartLspWorkspaceConfiguration.buildDartSection(project)
+            // The bridge records its snapshot only after writing the LSP-over-legacy reply.
+            if (!usesBridge) {
+                DartLspConfigurationSync.getInstance(project).configurationSentToServer(section)
+            }
+            return section
         }
         return super.getWorkspaceConfiguration(item)
     }
