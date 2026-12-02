@@ -68,7 +68,8 @@ class DartBridgeLspServerManager(private val project: Project) : Disposable {
             
             // Manually trigger the JetBrains LSP client to connect to our bridge.
             // This replaces the automatic file-opened trigger.
-            LspServerManager.getInstance(project).ensureServerStarted<DartLspServerSupportProvider>(DartLspServerDescriptor(project))
+            LspServerManager.getInstance(project)
+                .ensureServerStarted<DartLspServerSupportProvider>(DartLspServerDescriptor.forBridge(project))
             logger.info("Triggered LSP client start via ensureServerStarted")
         } catch (e: IOException) {
             logger.error("Failed to start Bridge ServerSocket", e)
