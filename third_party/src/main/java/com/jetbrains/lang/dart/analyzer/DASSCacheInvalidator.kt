@@ -25,9 +25,8 @@ private class DASSCacheInvalidator : CachesInvalidator() {
     override fun invalidateCaches() {
         val projects = ProjectManager.getInstance().openProjects
         for (project in projects) {
-            LspServerManager.getInstance(project).stopServers<DartLspServerSupportProvider>()
-            val serverService = DartAnalysisServerService.getInstance(project)
-            serverService.stopServer()
+            project.getServiceIfCreated(LspServerManager::class.java)?.stopServers<DartLspServerSupportProvider>()
+            project.getServiceIfCreated(DartAnalysisServerService::class.java)?.stopServer()
         }
         val dartServerCacheDirectory = getDartServerCacheDirectory()
         if (dartServerCacheDirectory != null && dartServerCacheDirectory.exists()) {

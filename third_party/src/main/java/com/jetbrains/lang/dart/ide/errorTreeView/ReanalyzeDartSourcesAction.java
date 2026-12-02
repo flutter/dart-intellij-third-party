@@ -13,6 +13,7 @@ import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.lsp.DartLspServerSupportProvider;
 import com.jetbrains.lang.dart.lsp.DartLspService;
+import com.jetbrains.lang.dart.sdk.DartSdk;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -27,24 +28,34 @@ public class ReanalyzeDartSourcesAction extends AnAction implements DumbAware {
   public void actionPerformed(final @NotNull AnActionEvent e) {
     final Project project = e.getProject();
     if (isApplicable(project)) {
-      DartAnalysisServerService das = DartAnalysisServerService.getInstance(project);
-      if (das.isServerProcessActive()) {
-        String sdkVersion = das.getSdkVersion();
-        if (!sdkVersion.isEmpty() && DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze(sdkVersion)) {
+      final DartAnalysisServerService das = project.getServiceIfCreated(DartAnalysisServerService.class);
+      final boolean isLegacyActive = das != null && das.isServerProcessActive();
+      final boolean isLspRunning = DartLspService.isServerRunning(project);
+      if (isLspRunning || isLegacyActive) {
+        String sdkVersion = isLegacyActive ? das.getSdkVersion() : "";
+        if (sdkVersion.isEmpty()) {
+          final DartSdk sdk = DartSdk.getDartSdk(project);
+          sdkVersion = sdk != null ? sdk.getVersion() : "";
+        }
+        if ((!sdkVersion.isEmpty() && DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze(sdkVersion)) ||
+                !isLegacyActive) {
+          if (isLegacyActive) {
+            das.clearCachedErrorHashes();
+          }
+          DartProblemsView.getInstance(project).clearAll();
           DartLspService.reanalyze(project)
                   .whenComplete((succeeded, ex) -> {
-                    if (!project.isDisposed() && (ex != null || !Boolean.TRUE.equals(succeeded))) {
+                    if (!project.isDisposed() && isLegacyActive && (ex != null || !Boolean.TRUE.equals(succeeded))) {
                       das.analysis_reanalyze();
                     }
                   });
         } else {
           das.analysis_reanalyze();
         }
-      }
-      else {
+      } else {
         // Ensure the server is properly stopped.
         LspServerManager.getInstance(project).stopAndRestartIfNeeded(DartLspServerSupportProvider.class);
-        das.restartServer();
+        DartAnalysisServerService.getInstance(project).restartServer();
       }
     }
 

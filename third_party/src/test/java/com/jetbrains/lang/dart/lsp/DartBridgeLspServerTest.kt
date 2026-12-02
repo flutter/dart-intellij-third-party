@@ -691,6 +691,91 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertNull(future.get(5, TimeUnit.SECONDS))
     }
 
+    fun testLspServiceReanalyzeReturnsTrueOnNullResult() {
+        val reanalyzeCalled = AtomicBoolean(false)
+        val mockLangServer = Proxy.newProxyInstance(
+            DartLanguageServer::class.java.classLoader,
+            arrayOf(DartLanguageServer::class.java)
+        ) { _, method, _ ->
+            if (method.name == "reanalyze") {
+                reanalyzeCalled.set(true)
+                CompletableFuture.completedFuture<Any?>(null)
+            } else {
+                null
+            }
+        } as DartLanguageServer
+
+        val mockLspServer = Proxy.newProxyInstance(
+            LspServer::class.java.classLoader,
+            arrayOf(LspServer::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getState" -> LspServerState.Running
+                "sendRequestSync" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val sender = args.last() as (Lsp4jServer) -> CompletableFuture<Any?>
+                    sender(mockLangServer).get(5, TimeUnit.SECONDS)
+                }
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> null
+            }
+        } as LspServer
+
+        val mockProject = createMockProjectWithLspServers(listOf(mockLspServer))
+        assertEquals(true, DartLspService.reanalyze(mockProject).get(5, TimeUnit.SECONDS))
+        assertTrue("Expected dart/reanalyze to be invoked on the LSP server", reanalyzeCalled.get())
+    }
+
+    fun testLspServiceReanalyzeReturnsFalseOnErrorNoServerOrDisposedProject() {
+        val failingLspServer = Proxy.newProxyInstance(
+            LspServer::class.java.classLoader,
+            arrayOf(LspServer::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getState" -> LspServerState.Running
+                "sendRequestSync" -> null
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> null
+            }
+        } as LspServer
+
+        assertEquals(
+            false,
+            DartLspService.reanalyze(createMockProjectWithLspServers(listOf(failingLspServer))).get(5, TimeUnit.SECONDS)
+        )
+        assertEquals(
+            false,
+            DartLspService.reanalyze(createMockProjectWithLspServers(emptyList())).get(5, TimeUnit.SECONDS)
+        )
+        assertEquals(
+            false,
+            DartLspService.reanalyze(createMockProjectWithLspServers(listOf(failingLspServer), isDisposed = true)).get(5, TimeUnit.SECONDS)
+        )
+    }
+
+    private fun createMockProjectWithLspServers(servers: List<LspServer>, isDisposed: Boolean = false): Project {
+        val mockLspServerManager = Proxy.newProxyInstance(
+            LspServerManager::class.java.classLoader,
+            arrayOf(LspServerManager::class.java)
+        ) { _, method, _ ->
+            if (method.name == "getServersForProvider") servers else null
+        } as LspServerManager
+
+        return Proxy.newProxyInstance(
+            Project::class.java.classLoader,
+            arrayOf(Project::class.java)
+        ) { _, method, args ->
+            when {
+                method.name == "isDisposed" -> isDisposed
+                args?.firstOrNull() == LspServerManager::class.java && method.name == "getService" -> mockLspServerManager
+                args == null -> method.invoke(project)
+                else -> method.invoke(project, *args)
+            }
+        } as Project
+    }
+
     fun testDescriptorLspServerListenerDoesNotEagerlyCreateDtdService() {
         var getServiceIfCreatedCalled = false
         var getServiceCalled = false

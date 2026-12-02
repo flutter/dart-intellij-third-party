@@ -1465,12 +1465,15 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   private void clearAllErrors() {
-    synchronized (myFilePathToErrorsHash) {
-      myFilePathToErrorsHash.clear();
-    }
-
+    clearCachedErrorHashes();
     if (myInitializationOnServerStartupDone) {
       DartProblemsView.getInstance(myProject).clearAll();
+    }
+  }
+
+  public void clearCachedErrorHashes() {
+    synchronized (myFilePathToErrorsHash) {
+      myFilePathToErrorsHash.clear();
     }
   }
 
@@ -2208,10 +2211,6 @@ public final class DartAnalysisServerService implements Disposable {
     }
 
     server.analysis_reanalyze();
-    scheduleClearAllErrors();
-  }
-
-  public void scheduleClearAllErrors() {
     ApplicationManager.getApplication().invokeLater(this::clearAllErrors, ModalityState.nonModal(), myDisposedCondition);
   }
 
