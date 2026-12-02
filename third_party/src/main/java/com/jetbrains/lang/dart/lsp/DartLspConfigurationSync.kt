@@ -177,7 +177,8 @@ internal class DartLspConfigurationPushState {
 
     fun hasLineLengthChanged(current: Int?): Boolean = synchronized(lock) {
         val sentSection = lastSentSection ?: return false
-        sentSection.get(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY)?.asInt != current
+        val last = sentSection.get(DartLspWorkspaceConfiguration.LINE_LENGTH_KEY)?.takeUnless { it.isJsonNull }?.asInt
+        last != current
     }
 
     /** Takes back a [beginPush] whose notification never went out. */

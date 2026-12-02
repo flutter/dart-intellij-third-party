@@ -13,6 +13,7 @@ import com.google.dart.server.internal.remote.ByteLineReaderStream
 import com.google.dart.server.internal.remote.RemoteAnalysisServerImpl
 import com.google.dart.server.internal.remote.RequestSink
 import com.google.dart.server.internal.remote.ResponseStream
+import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.intellij.application.options.CodeStyle
 import com.intellij.codeInsight.hints.declarative.DeclarativeInlayHintsSettings
@@ -300,6 +301,21 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
         assertEquals(120, pullDartConfiguration().get("lineLength").asInt)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertConfigurationNotifications()
+        assertEquals(0, refreshes)
+    }
+
+    fun testNullLineLengthIsTreatedAsOmitted() = withDartMargin { settings ->
+        settings.RIGHT_MARGIN = -1
+        connectConfigurationClient()
+        val sync = DartLspConfigurationSync.getInstance(project)
+        sync.configurationSentToServer(currentSection().apply { add("lineLength", JsonNull.INSTANCE) })
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        assertTrue(capturedNotifications.isEmpty())
+
+        settings.RIGHT_MARGIN = 120
+        applyCodeStyle()
+        assertConfigurationNotifications()
+        assertEquals(120, pullDartConfiguration().get("lineLength").asInt)
         assertEquals(0, refreshes)
     }
 
