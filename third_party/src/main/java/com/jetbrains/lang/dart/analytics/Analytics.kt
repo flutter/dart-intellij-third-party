@@ -49,6 +49,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 
 /// Sends logging to the console.
@@ -61,9 +62,23 @@ private val DEFAULT_RESPONSE_TIMEOUT = 1.seconds
  * DTD can be slow to respond right after it starts (e.g. on IDE startup while
  * indexing), so the startup configuration calls get a longer timeout. They run
  * on a background thread, so this never blocks the UI.
+ *
+ * This is one overall budget shared by the sequential startup calls
+ * (`shouldShowMessage`, then `getConsentMessage` or `telemetryEnabled`), so that
+ * the whole read fits within what `DartToolingDaemonService` and
+ * `DartSettingsAnalyticsService` wait for (`ANALYTICS_CONFIG_WAIT_MS`).
  * See https://github.com/flutter/dart-intellij-third-party/issues/704.
  */
 private val STARTUP_RESPONSE_TIMEOUT = 3.seconds
+
+/** Returns what is left of the shared startup budget, or throws once it is spent. */
+private fun remainingStartupBudget(deadline: TimeSource.Monotonic.ValueTimeMark): Duration {
+  val remaining = -deadline.elapsedNow()
+  if (!remaining.isPositive()) {
+    throw TimeoutException("Unified analytics startup configuration exceeded $STARTUP_RESPONSE_TIMEOUT.")
+  }
+  return remaining
+}
 
 private object UnifiedAnalytics {
   object Property {
@@ -307,20 +322,21 @@ private object AnalyticsConfigurationManager {
 
           var success = false
           try {
+            val deadline = TimeSource.Monotonic.markNow() + STARTUP_RESPONSE_TIMEOUT
             currentData.shouldShowMessage =
               UnifiedAnalytics.callServiceWithBoolResponse(
-                dtdProcess, UnifiedAnalytics.SHOULD_SHOW_MESSAGE, STARTUP_RESPONSE_TIMEOUT
+                dtdProcess, UnifiedAnalytics.SHOULD_SHOW_MESSAGE, remainingStartupBudget(deadline)
               )
             if (currentData.shouldShowMessage) {
               currentData.consentMessage =
                 UnifiedAnalytics.callServiceWithStringResponse(
-                  dtdProcess, UnifiedAnalytics.GET_CONSENT_MESSAGE, STARTUP_RESPONSE_TIMEOUT
+                  dtdProcess, UnifiedAnalytics.GET_CONSENT_MESSAGE, remainingStartupBudget(deadline)
                 )
               currentData.telemetryEnabled = false // No need to ask
             } else {
               currentData.telemetryEnabled =
                 UnifiedAnalytics.callServiceWithBoolResponse(
-                  dtdProcess, UnifiedAnalytics.TELEMETRY_ENABLED, STARTUP_RESPONSE_TIMEOUT
+                  dtdProcess, UnifiedAnalytics.TELEMETRY_ENABLED, remainingStartupBudget(deadline)
                 )
             }
 
