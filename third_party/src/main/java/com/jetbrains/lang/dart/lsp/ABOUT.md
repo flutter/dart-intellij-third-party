@@ -21,6 +21,8 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   `DiagnosticServerResult`, `ConnectToDtdParams`, interactive form protocol models
   (`InteractiveExecuteCommandParams`, `FormField`, `FormFieldType`, `RegexValidator`, `FormAnswer`),
   and the `DartLspService` object.
+- `DartInteractiveFormValidator`: client-side validation (`RegexValidator`, number, file extension /
+  existence / type), URI/path conversion, and `FormAnswer` collection for `command/resolve` forms.
 - `DartLspDiagnosticConverter`: converts LSP diagnostics into legacy `AnalysisError`s for the
   Dart Analysis tool window and Project View.
 - `DartLspClosingLabelsService` (with `DartPublishClosingLabelsParams`, `DartLspClosingLabel`):
