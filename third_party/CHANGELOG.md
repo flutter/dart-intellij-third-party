@@ -7,7 +7,7 @@
 ### Removed
 
 ### Fixed
-- Experimental LSP formatting uses the Dart IDE line length when `analysis_options.yaml` does not set `formatter.page_width` (#842).
+- Experimental LSP formatting uses the Dart IDE line length when `analysis_options.yaml` does not set `formatter.page_width`
 
 ## 512.0.0
 
