@@ -3218,6 +3218,47 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertTrue(resultArray[1].isJsonNull)
     }
 
+    fun testWorkspaceConfigurationRepliesWithoutLookingUpSyncAfterDisposal() {
+        var disposed = false
+        var syncLookups = 0
+        val mockProject = Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) { _, method, args ->
+            when {
+                method.name == "isDisposed" -> disposed
+                method.name == "getService" && args?.firstOrNull() == DartLspConfigurationSync::class.java -> {
+                    syncLookups++
+                    error("Configuration sync was accessed after project disposal")
+                }
+                else -> method.invoke(project, *(args ?: emptyArray()))
+            }
+        } as Project
+        val bridge = DartBridgeLspServer(mockProject)
+        val pending = CompletableFuture<List<Any?>>()
+        val client = MockLanguageClient().apply { pendingConfiguration = pending }
+        try {
+            bridge.connect(client)
+            capturedListener.onResponse(
+                """{"id":"das_disposal","method":"lsp.handle","params":{"lspMessage":{
+                  "id":83,"jsonrpc":"2.0","method":"workspace/configuration",
+                  "params":{"items":[{"section":"dart"}]}}}}""",
+            )
+            assertEquals("dart", client.lastConfigurationParams?.items?.single()?.section)
+            assertTrue(capturedResponses.isEmpty())
+
+            disposed = true
+            val section = JsonObject().apply { addProperty("lineLength", 120) }
+            pending.complete(listOf(section))
+
+            val reply = capturedResponses.single()
+            assertEquals("das_disposal", reply.get("id").asString)
+            val lspReply = reply.getAsJsonObject("result").getAsJsonObject("lspResponse")
+            assertEquals(83, lspReply.get("id").asInt)
+            assertEquals(section, lspReply.getAsJsonArray("result").single())
+            assertEquals("A disposed project must not be asked for its sync service", 0, syncLookups)
+        } finally {
+            bridge.stop()
+        }
+    }
+
     fun testWorkspaceConfigurationAnsweredWithNullsWhenNoClientConnected() {
         bridgeServer.stop()
         val unconnectedBridge = DartBridgeLspServer(project)
@@ -3731,6 +3772,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         var applyEditResult: ApplyWorkspaceEditResponse = ApplyWorkspaceEditResponse(true)
         var lastConfigurationParams: ConfigurationParams? = null
         var configurationResult: List<Any?> = emptyList()
+        var pendingConfiguration: CompletableFuture<List<Any?>>? = null
 
         override fun publishClosingLabels(params: DartPublishClosingLabelsParams) {
             publishedClosingLabels = params
@@ -3743,7 +3785,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
 
         override fun configuration(params: ConfigurationParams?): CompletableFuture<List<Any?>> {
             lastConfigurationParams = params
-            return CompletableFuture.completedFuture(configurationResult)
+            return pendingConfiguration ?: CompletableFuture.completedFuture(configurationResult)
         }
 
         override fun publishDiagnostics(diagnostics: PublishDiagnosticsParams?) {

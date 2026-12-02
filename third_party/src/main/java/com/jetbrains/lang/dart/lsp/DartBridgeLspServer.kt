@@ -371,7 +371,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                         logger.error("Failed to send workspace/configuration response to DAS", e)
                         return@whenComplete
                     }
-                    if (client == null || this.client !== client) return@whenComplete
+                    if (project.isDisposed || client == null || this.client !== client) return@whenComplete
                     val dartIndex = items?.indexOfFirst { it.section == DartLspWorkspaceConfiguration.SECTION } ?: -1
                     if (dartIndex in 0 until itemCount && resultArray[dartIndex].isJsonObject) {
                         val section = resultArray[dartIndex].asJsonObject
