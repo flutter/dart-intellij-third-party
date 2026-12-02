@@ -7,6 +7,7 @@
 ### Removed
 
 ### Fixed
+- Avoid `NoClassDefFoundError` for `XLineBreakpointTypeBase` on IntelliJ IDEA 2026.3+ by declaring required `platform`, `lang`, and `xdebugger` module dependencies in `plugin.xml` (fixes #885) (#890)
 
 ## 512.0.0
 
