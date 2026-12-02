@@ -93,7 +93,6 @@ import org.eclipse.lsp4j.SemanticTokenTypes
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
 import javax.swing.Icon
 
-
 /**
  * Configuration descriptor that defines how the JetBrains LSP client communicates with the Dart Bridge server.
  *
