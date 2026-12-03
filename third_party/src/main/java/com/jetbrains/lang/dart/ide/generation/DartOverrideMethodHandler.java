@@ -1,10 +1,15 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.lang.dart.ide.generation;
 
+import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Pair;
+import com.intellij.psi.PsiFile;
 import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.DartComponentType;
+import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.psi.DartClass;
 import com.jetbrains.lang.dart.psi.DartComponent;
 import com.jetbrains.lang.dart.util.DartResolveUtil;
@@ -15,6 +20,15 @@ import java.util.List;
 import java.util.Map;
 
 public final class DartOverrideMethodHandler extends BaseDartGenerateHandler {
+  /** The analytics id. The platform's Override Methods action runs this handler, so there's no Dart action that reports. */
+  public static final String ID = "Dart.OverrideMethods";
+
+  @Override
+  public void invoke(final @NotNull Project project, final @NotNull Editor editor, final @NotNull PsiFile psiFile) {
+    Analytics.report(AnalyticsData.forAction(ID, project));
+    super.invoke(project, editor, psiFile);
+  }
+
   @Override
   protected @NotNull String getTitle() {
     return DartBundle.message("dialog.title.choose.methods.to.override");
