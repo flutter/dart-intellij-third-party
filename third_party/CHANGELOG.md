@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Decoupling DTD `Editor.navigateToCode` from `XSourcePositionImpl` by using core `OpenFileDescriptor` (#892)
 
 ### Removed
 

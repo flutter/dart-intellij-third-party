@@ -4,9 +4,11 @@ package com.jetbrains.lang.dart.ide.toolingDaemon
 import com.google.gson.JsonObject
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.xdebugger.impl.XSourcePositionImpl
+import com.intellij.openapi.vfs.VirtualFile
+import org.jetbrains.annotations.VisibleForTesting
 import java.net.MalformedURLException
 import java.net.URI
 import java.net.URISyntaxException
@@ -47,12 +49,11 @@ internal class DtdEditorService(private val project: Project, private val dtdSer
         val line: Int = request.get("line").asInt
         val column: Int = request.get("column").asInt
 
-        ApplicationManager.getApplication().invokeLater {
-          if (file != null && line >= 0 && column >= 0) {
-            val position = XSourcePositionImpl.create(file, line - 1, column - 1)
-            position.createNavigatable(project).navigate(false)
+        ApplicationManager.getApplication().invokeLater({
+          if (file != null && file.isValid && line >= 0 && column >= 0) {
+            createNavigationDescriptor(project, file, line, column).navigate(false)
           }
-        }
+        }, project.disposed)
 
         val params = JsonObject()
         params.addProperty("success", true)
@@ -60,3 +61,12 @@ internal class DtdEditorService(private val project: Project, private val dtdSer
       }
     }
 }
+
+@VisibleForTesting
+internal fun createNavigationDescriptor(
+  project: Project,
+  file: VirtualFile,
+  line: Int,
+  column: Int,
+): OpenFileDescriptor =
+  OpenFileDescriptor(project, file, (line - 1).coerceAtLeast(0), (column - 1).coerceAtLeast(0))
