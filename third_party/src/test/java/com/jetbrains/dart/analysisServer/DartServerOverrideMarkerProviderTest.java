@@ -70,8 +70,8 @@ public class DartServerOverrideMarkerProviderTest extends CodeInsightFixtureTest
     final long deadline = System.currentTimeMillis() + GUTTER_TIMEOUT_MS;
     List<GutterMark> gutters = fixture.findGuttersAtCaret();
     while (!hasGutter(gutters, expectedText, expectedIcon) && System.currentTimeMillis() < deadline) {
-      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
       TimeoutUtil.sleep(100);
+      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
       fixture.doHighlighting();
       gutters = fixture.findGuttersAtCaret();
     }
