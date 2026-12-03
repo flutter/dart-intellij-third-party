@@ -27,6 +27,7 @@ import com.jetbrains.lang.dart.util.PubspecYamlUtil;
 import icons.DartIcons;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import java.util.function.Function;
@@ -112,8 +113,12 @@ public final class DartEditorNotificationsProvider implements EditorNotification
     return panel;
   }
 
-  private static final class PubActionsPanel extends EditorNotificationPanel {
-    private PubActionsPanel(@NotNull FileEditor fileEditor) {
+  @VisibleForTesting
+  static final class PubActionsPanel extends EditorNotificationPanel {
+    /** The analytics place of clicks on this banner's links. */
+    static final String PLACE = "DartPubspecNotification";
+
+    PubActionsPanel(@NotNull FileEditor fileEditor) {
       super(fileEditor, null, EditorColors.GUTTER_BACKGROUND, Status.Info);
       createActionLabel(DartBundle.message("pub.get"), "Dart.pub.get");
       createActionLabel(DartBundle.message("pub.upgrade"), "Dart.pub.upgrade");
@@ -121,6 +126,15 @@ public final class DartEditorNotificationsProvider implements EditorNotification
 
       myLinksPanel.add(new JSeparator(SwingConstants.VERTICAL));
       createActionLabel(DartBundle.message("webdev.build"), "Dart.build");
+    }
+
+    /**
+     * The place passed to the registered actions the links run. They report their own analytics events, so this is what
+     * attributes those events to the banner (the default is "unknown").
+     */
+    @Override
+    protected @NotNull String getActionPlace() {
+      return PLACE;
     }
   }
 
