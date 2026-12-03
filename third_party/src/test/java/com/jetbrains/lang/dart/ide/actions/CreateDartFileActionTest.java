@@ -82,7 +82,10 @@ public class CreateDartFileActionTest extends BasePlatformTestCase {
     return dir;
   }
 
-  /** A dialog builder that accepts the action's configuration and shows nothing. */
+  /**
+   * A dialog builder that accepts the action's configuration and shows nothing. It's a proxy so that the test doesn't
+   * have to implement every method of the platform interface, which would tie it to one platform version.
+   */
   private static @NotNull CreateFileFromTemplateDialog.Builder dialogBuilder() {
     return (CreateFileFromTemplateDialog.Builder)Proxy.newProxyInstance(
       CreateFileFromTemplateDialog.Builder.class.getClassLoader(),
