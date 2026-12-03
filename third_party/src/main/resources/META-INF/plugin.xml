@@ -297,6 +297,8 @@
 
     <notificationGroup id="Dart Support" displayType="BALLOON"
                        bundle="messages.DartBundle" key="notification.group.dart.support"/>
+    <notificationGroup id="Dart SDK Update" displayType="STICKY_BALLOON"
+                       bundle="messages.DartBundle" key="notification.group.dart.sdk.update"/>
     <notificationGroup id="Dart Analysis" displayType="TOOL_WINDOW" toolWindowId="Dart Analysis" isLogByDefault="false"
                        bundle="messages.DartBundle" key="notification.group.dart.analysis"/>
     <notificationGroup id="Dart Webdev" displayType="TOOL_WINDOW" toolWindowId="Dart Webdev" isLogByDefault="false"
