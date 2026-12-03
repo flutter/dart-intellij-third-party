@@ -7,7 +7,7 @@ The Dart Analysis tool window (problems table with filters and settings) and act
 ## Interface
 - `DartAnalysisToolWindowFactory` - `ToolWindowFactory` creating the Dart Analysis tool window.
 - `DartProblemsView` - project `PersistentStateComponent<DartProblemsViewSettings>` owning the problems panel and its state.
-- `DartProblemsViewPanel` - tool window panel (table, toolbar, copy support).
+- `DartProblemsViewPanel` - tool window panel (table, toolbar, copy support). Its own (unregistered) actions report action analytics with the explicit `*_ACTION_ID` ids (`dart.problems.view.*`): filter, group by severity, server settings, jump to source, open documentation, and apply fix. The autoscroll-to-source toggle doesn't report.
 - `DartProblemsTableModel` / `DartProblem` / `DartProblemsPresentationHelper` - table rows and filtering/presentation logic.
 - `DartProblemsFilterForm` / `DartAnalysisServerSettingsForm` (`.java`/`.form`) - filter and server-settings popups.
 - `DartProblemsViewSettings` - persisted filter/scope settings bean.
