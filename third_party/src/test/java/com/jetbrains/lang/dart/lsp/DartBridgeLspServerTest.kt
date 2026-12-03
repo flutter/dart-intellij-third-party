@@ -3632,7 +3632,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertEquals("destination", fileField.id)
         assertEquals("file:///test/new_file.dart", fileField.defaultValue)
         assertEquals("file", fileField.type.kind)
-        assertEquals(3, fileField.type.existence)
+        assertEquals(FormFieldType.FILE_EXISTENCE_NEW or FormFieldType.FILE_EXISTENCE_EXISTING, fileField.type.existence)
         assertEquals(FormFieldType.FILE_TYPE_REGULAR, fileField.type.type)
         assertEquals(listOf("dart"), fileField.type.filters)
 
