@@ -7,6 +7,7 @@
 ### Removed
 
 ### Fixed
+- Avoid `ClassNotFoundException` in `DartSdkUpdateChecker` on IntelliJ IDEA 2026.3+ by using a plugin-owned `Dart SDK Update` notification group instead of internal `UpdateChecker` (fixes #902) (#891)
 
 ## 512.0.0
 

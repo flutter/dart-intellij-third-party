@@ -8,10 +8,10 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationGroupManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.updateSettings.impl.UpdateChecker;
 import com.intellij.openapi.util.Couple;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
@@ -20,6 +20,7 @@ import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.flutter.FlutterUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +37,11 @@ public final class DartSdkUpdateChecker {
 
   private static final String DART_LAST_SDK_CHECK_KEY = "DART_LAST_SDK_CHECK_KEY";
   private static final long CHECK_INTERVAL = TimeUnit.DAYS.toMillis(1);
+
+  @VisibleForTesting
+  static final String NOTIFICATION_GROUP_ID = "Dart SDK Update";
+  @VisibleForTesting
+  static final String NOTIFICATION_DISPLAY_ID = "dart.sdk.update.available";
 
   private static final Pattern SEMANTIC_VERSION_PATTERN = Pattern.compile("(\\d+\\.\\d+\\.\\d+)([0-9A-Za-z\\-+.]*)");
 
@@ -131,15 +137,18 @@ public final class DartSdkUpdateChecker {
     return null;
   }
 
-  private static void notifySdkUpdateAvailable(final @NotNull Project project,
-                                               final @NotNull String currentSdkVersion,
-                                               final @NotNull String availableSdkVersion,
-                                               final @NotNull String downloadUrl) {
+  @VisibleForTesting
+  static void notifySdkUpdateAvailable(final @NotNull Project project,
+                                       final @NotNull String currentSdkVersion,
+                                       final @NotNull String availableSdkVersion,
+                                       final @NotNull String downloadUrl) {
     final String title = DartBundle.message("dart.sdk.update.title");
     final String message = DartBundle.message("new.dart.sdk.available.for.download..notification", availableSdkVersion, currentSdkVersion);
 
-    final Notification notification = UpdateChecker.getNotificationGroup().createNotification(title, message, NotificationType.INFORMATION)
-      .setDisplayId("dart.sdk.update.available");
+    final Notification notification = NotificationGroupManager.getInstance()
+      .getNotificationGroup(NOTIFICATION_GROUP_ID)
+      .createNotification(title, message, NotificationType.INFORMATION)
+      .setDisplayId(NOTIFICATION_DISPLAY_ID);
 
     notification.addAction(NotificationAction.createSimple(DartBundle.message("download.dart.sdk"),()-> {
       notification.expire();
