@@ -11,8 +11,8 @@ The Dart Analysis tool window (problems table with filters and settings) and act
 - `DartProblemsTableModel` / `DartProblem` / `DartProblemsPresentationHelper` - table rows and filtering/presentation logic.
 - `DartProblemsFilterForm` / `DartAnalysisServerSettingsForm` (`.java`/`.form`) - filter and server-settings popups.
 - `DartProblemsViewSettings` - persisted filter/scope settings bean.
-- `ReanalyzeDartSourcesAction` - `analysis_reanalyze`, or `restartServer()` when the server process isn't active; reports action analytics.
-- `RestartDartAnalysisServerAction` - `restartServer()`.
+- `ReanalyzeDartSourcesAction` - clears `DartProblemsView` and sends LSP `dart/reanalyze` via `DartLspService.reanalyze` (with fallback to legacy `analysis_reanalyze` when legacy DAS is active and LSP fails or SDK `< 3.14.0-252.0.dev`), or restarts both LSP and legacy servers when neither is active; reports action analytics.
+- `RestartDartAnalysisServerAction` - restarts LSP via `LspServerManager.stopAndRestartIfNeeded` and legacy DAS via `restartServer()`
 - `AnalysisServerDiagnosticsAction` - gets the port via `DartLspService.getDiagnosticServerPort` (`dart/diagnosticServer`) with fallback to `diagnostic_getServerPort` for older SDKs in legacy/bridge mode, and opens `http://localhost:<port>/status`.
 
 ## Invariants

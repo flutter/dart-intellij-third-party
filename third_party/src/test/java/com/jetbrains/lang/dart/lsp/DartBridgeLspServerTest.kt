@@ -110,10 +110,10 @@ import org.eclipse.lsp4j.TypeHierarchyPrepareParams
 import org.eclipse.lsp4j.TypeHierarchySubtypesParams
 import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.WorkspaceEdit
-import org.eclipse.lsp4j.jsonrpc.messages.Either
-import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.services.LanguageClient
 import com.jetbrains.lang.dart.highlight.DartSyntaxHighlighterColors
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -659,6 +659,123 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertNull(future.get(5, TimeUnit.SECONDS))
     }
 
+	fun testReanalyzeRequest() {
+        val future = bridgeServer.reanalyze()
+
+        val jsonObject = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" }) {
+            "An lsp.handle request should be sent to DAS"
+        }
+        assertEquals("123", jsonObject.get("id").asString)
+
+        val outerParams = jsonObject.getAsJsonObject("params")
+        val lspMessage = outerParams.getAsJsonObject("lspMessage")
+        assertEquals("123", lspMessage.get("id").asString)
+        assertEquals("dart/reanalyze", lspMessage.get("method").asString)
+        assertFalse("lspMessage should not have params when null is passed", lspMessage.has("params"))
+
+        val responseJson = """
+            {
+              "id": "123",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "123",
+                  "result": null
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(responseJson)
+
+        assertNull(future.get(5, TimeUnit.SECONDS))
+    }
+
+    fun testLspServiceReanalyzeReturnsTrueOnNullResult() {
+        val reanalyzeCalled = AtomicBoolean(false)
+        val mockLangServer = Proxy.newProxyInstance(
+            DartLanguageServer::class.java.classLoader,
+            arrayOf(DartLanguageServer::class.java)
+        ) { _, method, _ ->
+            if (method.name == "reanalyze") {
+                reanalyzeCalled.set(true)
+                CompletableFuture.completedFuture<Any?>(null)
+            } else {
+                null
+            }
+        } as DartLanguageServer
+
+        val mockLspServer = Proxy.newProxyInstance(
+            LspServer::class.java.classLoader,
+            arrayOf(LspServer::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getState" -> LspServerState.Running
+                "sendRequestSync" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val sender = args.last() as (Lsp4jServer) -> CompletableFuture<Any?>
+                    sender(mockLangServer).get(5, TimeUnit.SECONDS)
+                }
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> null
+            }
+        } as LspServer
+
+        val mockProject = createMockProjectWithLspServers(listOf(mockLspServer))
+        assertEquals(true, DartLspService.reanalyze(mockProject).get(5, TimeUnit.SECONDS))
+        assertTrue("Expected dart/reanalyze to be invoked on the LSP server", reanalyzeCalled.get())
+    }
+
+    fun testLspServiceReanalyzeReturnsFalseOnErrorNoServerOrDisposedProject() {
+        val failingLspServer = Proxy.newProxyInstance(
+            LspServer::class.java.classLoader,
+            arrayOf(LspServer::class.java)
+        ) { proxy, method, args ->
+            when (method.name) {
+                "getState" -> LspServerState.Running
+                "sendRequestSync" -> null
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args?.firstOrNull()
+                else -> null
+            }
+        } as LspServer
+
+        assertEquals(
+            false,
+            DartLspService.reanalyze(createMockProjectWithLspServers(listOf(failingLspServer))).get(5, TimeUnit.SECONDS)
+        )
+        assertEquals(
+            false,
+            DartLspService.reanalyze(createMockProjectWithLspServers(emptyList())).get(5, TimeUnit.SECONDS)
+        )
+        assertEquals(
+            false,
+            DartLspService.reanalyze(createMockProjectWithLspServers(listOf(failingLspServer), isDisposed = true)).get(5, TimeUnit.SECONDS)
+        )
+    }
+
+    private fun createMockProjectWithLspServers(servers: List<LspServer>, isDisposed: Boolean = false): Project {
+        val mockLspServerManager = Proxy.newProxyInstance(
+            LspServerManager::class.java.classLoader,
+            arrayOf(LspServerManager::class.java)
+        ) { _, method, _ ->
+            if (method.name == "getServersForProvider") servers else null
+        } as LspServerManager
+
+        return Proxy.newProxyInstance(
+            Project::class.java.classLoader,
+            arrayOf(Project::class.java)
+        ) { _, method, args ->
+            when {
+                method.name == "isDisposed" -> isDisposed
+                args?.firstOrNull() == LspServerManager::class.java && method.name == "getService" -> mockLspServerManager
+                args == null -> method.invoke(project)
+                else -> method.invoke(project, *args)
+            }
+        } as Project
+    }
+
     fun testDescriptorLspServerListenerDoesNotEagerlyCreateDtdService() {
         var getServiceIfCreatedCalled = false
         var getServiceCalled = false
@@ -864,6 +981,35 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         } finally {
             uriField.set(dtdService, null)
             versionField.set(sdk, originalVersion)
+        }
+    }
+
+	fun testReanalyzeRequestWithErrorResponse() {
+        val future = bridgeServer.reanalyze()
+
+        val responseJson = """
+            {
+              "id": "123",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "123",
+                  "error": {
+                    "code": -32601,
+                    "message": "Method not found"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        capturedListener.onResponse(responseJson)
+
+        try {
+            future.get(5, TimeUnit.SECONDS)
+            fail("Expected ExecutionException when server returns an error for dart/reanalyze")
+        } catch (e: ExecutionException) {
+            assertTrue(e.cause is ResponseErrorException)
         }
     }
 
@@ -1373,6 +1519,8 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertTrue("Experimental features list should contain 'errors and warnings'", experimentalNames.contains("errors and warnings"))
         assertTrue("Experimental features list should contain 'signature help'", experimentalNames.contains("signature help"))
         assertFalse("DOCUMENT_HIGHLIGHT should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.DOCUMENT_HIGHLIGHT))
+        assertFalse("REANALYZE should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.REANALYZE))
+        assertEquals(LspMethod.REANALYZE, LspMethod.fromMethod("dart/reanalyze"))
     }
 
     fun testBuildLspCapabilitiesIncludesCompletion() {
@@ -3237,6 +3385,20 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspHighlighting("3.0.0"))
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspHighlighting("2.19.0"))
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspHighlighting("2.14.0"))
+    }
+
+    fun testIsDartSdkVersionSufficientForLspReanalyze() {
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.14.0-252.0.dev"))
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.14.0-253.0.dev"))
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.14.0"))
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.15.0"))
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("4.0.0"))
+
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.14.0-251.0.dev"))
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.14.0-65.0.dev"))
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.13.0"))
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("3.0.0"))
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspReanalyze("2.19.0"))
     }
 
     fun testIsLspHighlightingEnabled() {
