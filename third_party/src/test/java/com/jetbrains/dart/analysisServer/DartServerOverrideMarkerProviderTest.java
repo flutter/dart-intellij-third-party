@@ -17,8 +17,11 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import java.awt.event.MouseEvent;
 import java.util.Map;
 import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
+import com.intellij.testFramework.fixtures.CodeInsightTestFixture;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
+import com.intellij.util.TimeoutUtil;
 import com.jetbrains.lang.dart.util.DartTestUtils;
 
 import javax.swing.*;
@@ -26,6 +29,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class DartServerOverrideMarkerProviderTest extends CodeInsightFixtureTestCase {
+  /** How long {@link #waitForGutterAtCaret} waits for line-marker data from the analysis server. */
+  private static final long GUTTER_TIMEOUT_MS = 5_000;
+
   @Override
   public void setUp() throws Exception {
     super.setUp();
@@ -46,9 +52,39 @@ public class DartServerOverrideMarkerProviderTest extends CodeInsightFixtureTest
     List<AnalyticsData> events = new ArrayList<>();
     Analytics.withReportObserver(events::add, () -> {
       myFixture.doHighlighting(); // make sure server is warmed up
-      checkGutter(myFixture.findGuttersAtCaret(), expectedText, expectedIcon);
+      checkGutter(waitForGutterAtCaret(myFixture, expectedText, expectedIcon), expectedText, expectedIcon);
     });
     assertTrue("Marker construction must not report", events.isEmpty());
+  }
+
+  /**
+   * Re-highlights until a gutter at the caret has {@code expectedText} and {@code expectedIcon}, or
+   * {@link #GUTTER_TIMEOUT_MS} passes, and returns the gutters at the caret.
+   * <p>
+   * Line markers come from {@code analysis.overrides} / {@code analysis.implemented} data, which can
+   * arrive after the first highlighting pass, so a single {@code doHighlighting()} is racy.
+   */
+  public static List<GutterMark> waitForGutterAtCaret(final CodeInsightTestFixture fixture,
+                                                      final String expectedText,
+                                                      final Icon expectedIcon) {
+    final long deadline = System.currentTimeMillis() + GUTTER_TIMEOUT_MS;
+    List<GutterMark> gutters = fixture.findGuttersAtCaret();
+    while (!hasGutter(gutters, expectedText, expectedIcon) && System.currentTimeMillis() < deadline) {
+      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+      TimeoutUtil.sleep(100);
+      fixture.doHighlighting();
+      gutters = fixture.findGuttersAtCaret();
+    }
+    return gutters;
+  }
+
+  private static boolean hasGutter(final List<GutterMark> gutters, final String expectedText, final Icon expectedIcon) {
+    for (GutterMark gutter : gutters) {
+      if (expectedText.equals(gutter.getTooltipText()) && expectedIcon.equals(gutter.getIcon())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public static void checkGutter(final List<GutterMark> gutters, final String expectedText, final Icon expectedIcon) {
