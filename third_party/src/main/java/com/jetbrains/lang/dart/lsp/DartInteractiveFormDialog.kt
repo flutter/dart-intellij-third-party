@@ -26,6 +26,7 @@ import java.util.concurrent.CompletableFuture
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.event.DocumentEvent
+import javax.swing.text.Document
 
 internal data class CommandResolveResult(
     val params: InteractiveExecuteCommandParams?,
@@ -142,80 +143,70 @@ class DartInteractiveFormDialog(
         parentDisposable: Disposable,
     ) {
         when (field.type.kind) {
-            FormFieldType.KIND_BOOL -> {
-                val defaultBool = initialValue as? Boolean ?: false
-                val checkBox = JBCheckBox(field.description, defaultBool)
-                checkBox.addActionListener {
-                    activeServerErrors.remove(field.id)
-                }
-                fieldComponents[field.id] = checkBox
-                focusTargets[field.id] = checkBox
-                builder.addComponent(checkBox)
-            }
-
-            FormFieldType.KIND_FILE -> {
-                val initialPath = if (isRawUiValue) {
-                    (initialValue as? String).orEmpty()
-                } else {
-                    DartInteractiveFormValidator.uriStringToFilePath(initialValue as? String)
-                }
-                val fileTypeFlags = field.type.type ?: FormFieldType.FILE_TYPE_REGULAR
-                val chooseFiles = (fileTypeFlags and FormFieldType.FILE_TYPE_REGULAR) != 0
-                val chooseFolders = (fileTypeFlags and FormFieldType.FILE_TYPE_DIRECTORY) != 0
-                val descriptor = FileChooserDescriptor(chooseFiles, chooseFolders, false, false, false, false)
-                    .withTitle(field.description)
-                val filters = field.type.filters?.filter { it.isNotBlank() }.orEmpty()
-                if (filters.isNotEmpty() && chooseFiles && !chooseFolders) {
-                    val filterDescription = filters.joinToString(", ") { ".$it" }
-                    descriptor.withExtensionFilter(
-                        filterDescription,
-                        *filters.toTypedArray(),
-                    )
-                }
-                val browseField = TextFieldWithBrowseButton()
-                Disposer.register(parentDisposable, browseField)
-                browseField.text = initialPath
-                browseField.addBrowseFolderListener(project, descriptor)
-                browseField.textField.document.addDocumentListener(object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) {
-                        activeServerErrors.remove(field.id)
-                    }
-                })
-                fieldComponents[field.id] = browseField
-                focusTargets[field.id] = browseField.textField
-                builder.addLabeledComponent("${field.description}:", browseField)
-            }
-
+            FormFieldType.KIND_BOOL -> addBoolField(builder, field, initialValue)
+            FormFieldType.KIND_FILE -> addFileField(builder, field, initialValue, isRawUiValue, parentDisposable)
             FormFieldType.KIND_NUMBER -> {
-                val defaultNumberText = if (isRawUiValue) {
+                val text = if (isRawUiValue) {
                     (initialValue as? String).orEmpty()
                 } else {
                     DartInteractiveFormValidator.formatNumberDefault(initialValue)
                 }
-                val textField = JBTextField(defaultNumberText, 25)
-                textField.document.addDocumentListener(object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) {
-                        activeServerErrors.remove(field.id)
-                    }
-                })
-                fieldComponents[field.id] = textField
-                focusTargets[field.id] = textField
-                builder.addLabeledComponent("${field.description}:", textField)
+                addTextField(builder, field, text)
             }
-
-            else -> {
-                val defaultText = initialValue?.toString().orEmpty()
-                val textField = JBTextField(defaultText, 25)
-                textField.document.addDocumentListener(object : DocumentAdapter() {
-                    override fun textChanged(e: DocumentEvent) {
-                        activeServerErrors.remove(field.id)
-                    }
-                })
-                fieldComponents[field.id] = textField
-                focusTargets[field.id] = textField
-                builder.addLabeledComponent("${field.description}:", textField)
-            }
+            else -> addTextField(builder, field, initialValue?.toString().orEmpty())
         }
+    }
+
+    private fun addBoolField(builder: FormBuilder, field: FormField, initialValue: Any?) {
+        val checkBox = JBCheckBox(field.description, initialValue as? Boolean ?: false)
+        checkBox.addActionListener { activeServerErrors.remove(field.id) }
+        fieldComponents[field.id] = checkBox
+        focusTargets[field.id] = checkBox
+        builder.addComponent(checkBox)
+    }
+
+    private fun addFileField(
+        builder: FormBuilder,
+        field: FormField,
+        initialValue: Any?,
+        isRawUiValue: Boolean,
+        parentDisposable: Disposable,
+    ) {
+        val initialPath = if (isRawUiValue) (initialValue as? String).orEmpty()
+        else DartInteractiveFormValidator.uriStringToFilePath(initialValue as? String)
+        val fileTypeFlags = field.type.type ?: FormFieldType.FILE_TYPE_REGULAR
+        val chooseFiles = (fileTypeFlags and FormFieldType.FILE_TYPE_REGULAR) != 0
+        val chooseFolders = (fileTypeFlags and FormFieldType.FILE_TYPE_DIRECTORY) != 0
+        val descriptor = FileChooserDescriptor(chooseFiles, chooseFolders, false, false, false, false)
+            .withTitle(field.description)
+        val filters = field.type.filters?.filter { it.isNotBlank() }.orEmpty()
+        if (filters.isNotEmpty() && chooseFiles && !chooseFolders) {
+            descriptor.withExtensionFilter(filters.joinToString(", ") { ".$it" }, *filters.toTypedArray())
+        }
+        val browseField = TextFieldWithBrowseButton()
+        Disposer.register(parentDisposable, browseField)
+        browseField.text = initialPath
+        browseField.addBrowseFolderListener(project, descriptor)
+        clearServerErrorOnEdit(browseField.textField.document, field.id)
+        fieldComponents[field.id] = browseField
+        focusTargets[field.id] = browseField.textField
+        builder.addLabeledComponent("${field.description}:", browseField)
+    }
+
+    private fun addTextField(builder: FormBuilder, field: FormField, initialText: String) {
+        val textField = JBTextField(initialText, 25)
+        clearServerErrorOnEdit(textField.document, field.id)
+        fieldComponents[field.id] = textField
+        focusTargets[field.id] = textField
+        builder.addLabeledComponent("${field.description}:", textField)
+    }
+
+    private fun clearServerErrorOnEdit(document: Document, fieldId: String) {
+        document.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) {
+                activeServerErrors.remove(fieldId)
+            }
+        })
     }
 
     public override fun getPreferredFocusedComponent(): JComponent? {
