@@ -9,7 +9,7 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 - `DartStyleAction` - Reformat with Dart Style; when experimental LSP features are enabled, formats the host Dart file (or selection) and filtered `.dart` file/directory selections directly via `ReformatCodeProcessor` (routing through LSP formatting); formats via `DartAnalysisServerService.edit_format` in legacy mode.
 - `DartSortMembersAction` - Sort Members; applies `DartAnalysisServerService.edit_sortMembers` edits.
 - `DartFixAction` - experimental stub (empty bodies), not registered in `plugin.xml`.
-- `DartPubActionBase` (Kotlin) - abstract `AnAction, DumbAware` base that runs a `pub` command for a `pubspec.yaml` in the console; uses private `DartPubActionsService` coroutine scope.
+- `DartPubActionBase` (Kotlin) - abstract `AnAction, DumbAware` base that runs a `pub` command for a `pubspec.yaml` in the console; uses private `DartPubActionsService` coroutine scope. Pub actions report action analytics; the pub console's "Rerun Pub Command" button reports with the explicit id `RERUN_ACTION_ID` (`Dart.pub.rerun`).
 - `DartPubGetAction`, `DartPubUpgradeAction`, `DartPubOutdatedAction`, `DartPubCacheRepairAction` - `pub get` / `upgrade` / `outdated` / `cache repair` (repair asks for confirmation).
 - `DartPubBuildAction` + `DartPubBuildDialog` (`.java`/`.form`) - runs `pub global run webdev build --output=<in>:<out>` after a folder dialog.
 - `CreateDartFileAction` - extends `CreateFileFromTemplateAction` for new Dart files.

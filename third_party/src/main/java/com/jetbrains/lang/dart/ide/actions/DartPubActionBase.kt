@@ -179,12 +179,18 @@ abstract class DartPubActionBase : AnAction(), DumbAware {
       e.presentation.isEnabled = !isInProgress && myProcessHandler != null && myProcessHandler!!.isProcessTerminated
     }
 
-    override fun actionPerformed(e: AnActionEvent) =
+    override fun actionPerformed(e: AnActionEvent) {
+      // Not registered with the ActionManager, so report with an explicit id. The rerun command isn't reported.
+      Analytics.report(AnalyticsData.forAction(RERUN_ACTION_ID, e.place, info.module.project))
       doPerformPubAction(info.module, info.pubspecYamlFile, info.command, info.actionTitle)
+    }
   }
 
   companion object {
     const val PUB_ENV_VAR_NAME: String = "PUB_ENVIRONMENT"
+
+    /** The analytics id of the pub console's "Rerun Pub Command" button. */
+    const val RERUN_ACTION_ID: String = "Dart.pub.rerun"
 
     private const val GROUP_DISPLAY_ID: @NonNls String = "Dart Pub Tool"
     private val PUB_TOOL_WINDOW_CONTENT_INFO_KEY = Key.create<PubToolWindowContentInfo>("PUB_TOOL_WINDOW_CONTENT_INFO_KEY")
