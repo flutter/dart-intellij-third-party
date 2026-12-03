@@ -23,10 +23,11 @@ public final class DartOverrideMethodHandler extends BaseDartGenerateHandler {
   /** The analytics id. The platform's Override Methods action runs this handler, so there's no Dart action that reports. */
   public static final String ID = "Dart.OverrideMethods";
 
+  // The base class's three-argument invoke, which the platform calls, delegates here, so this covers both entry points.
   @Override
-  public void invoke(final @NotNull Project project, final @NotNull Editor editor, final @NotNull PsiFile psiFile) {
+  public void invoke(final @NotNull Project project, final @NotNull Editor editor, final @NotNull PsiFile file, final int offset) {
     Analytics.report(AnalyticsData.forAction(ID, project));
-    super.invoke(project, editor, psiFile);
+    super.invoke(project, editor, file, offset);
   }
 
   @Override

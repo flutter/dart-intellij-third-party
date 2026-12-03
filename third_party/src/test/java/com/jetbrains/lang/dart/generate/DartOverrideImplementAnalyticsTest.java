@@ -54,6 +54,18 @@ public class DartOverrideImplementAnalyticsTest extends BasePlatformTestCase {
     assertTrue(myFixture.getEditor().getDocument().getText().contains("@override"));
   }
 
+  public void testInvokingAtAnOffsetReportsToo() {
+    // The base class's other public entry point.
+    myFixture.configureByText("a.dart", "class A {\n  void foo() {}\n}\n\nclass B extends A {\n<caret>\n}\n");
+    final int offset = myFixture.getEditor().getCaretModel().getOffset();
+    final List<AnalyticsData> events = new ArrayList<>();
+
+    Analytics.withReportObserver(
+      events::add, () -> new DartOverrideMethodHandler().invoke(getProject(), myFixture.getEditor(), myFixture.getFile(), offset));
+
+    assertEquals(DartOverrideMethodHandler.ID, assertOneElement(events).getId());
+  }
+
   public void testGenerateHandlersReportNothingThemselves() {
     // Code > Generate actions report from BaseDartGenerateAction; a report here too would count them twice.
     myFixture.configureByText("a.dart", "class A {\n  int x = 0;\n<caret>\n}\n");
