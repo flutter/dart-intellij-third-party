@@ -19,7 +19,6 @@ URI resolution, and pub/package/build file handling.
     `file:` URIs to files and back.
   - `PubspecYamlUtil`: finds and parses `pubspec.yaml` (cached).
   - `PackageConfigFileUtil`: finds and reads `.dart_tool/package_config.json`.
-  - `DartBuildFileUtil`, `DartBazelFileUtil`: Bazel `BUILD`/`WORKSPACE` project support.
   - `PathUtil`: path helpers.
 - Misc:
   - `ProcessAdapter`: no-op `ProcessListener` base class.

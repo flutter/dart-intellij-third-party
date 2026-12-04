@@ -19,7 +19,6 @@ import com.intellij.openapi.roots.libraries.LibraryProperties;
 import com.intellij.openapi.roots.libraries.LibraryTable;
 import com.intellij.openapi.roots.libraries.LibraryTablesRegistrar;
 import com.intellij.openapi.util.Condition;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.Strings;
 import com.intellij.openapi.vfs.AsyncFileListener;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -101,7 +100,6 @@ public final class DartFileListener implements AsyncFileListener {
   }
 
   public static void scheduleDartPackageRootsUpdate(final @NotNull Project project) {
-    if (Registry.is("dart.projects.without.pubspec", false)) return;
     if (!project.isInitialized()) {
       LOG.error("Method is called too early for project " + project);
       return;
