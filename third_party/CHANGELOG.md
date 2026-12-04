@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Routing pre-run execution error check and notification actions to the native Problems tool window when LSP is enabled (#883)
 
 ### Removed
 
