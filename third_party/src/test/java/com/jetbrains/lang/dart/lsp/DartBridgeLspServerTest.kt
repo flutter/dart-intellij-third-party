@@ -3534,6 +3534,155 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         )
     }
 
+    fun testResolveCommandSerializationAndMultiTurnResponse() {
+        // Turn 1: initial command/resolve with null formAnswers/formFields
+        val initialParams = InteractiveExecuteCommandParams(
+            command = "refactor.perform",
+            arguments = listOf(mapOf("kind" to "extract_method", "file" to "/test/a.dart")),
+        )
+        val future1 = bridgeServer.resolveCommand(initialParams)
+
+        val req1 = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" })
+        val req1Id = req1.get("id").asString
+        val lspMsg1 = req1.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals("command/resolve", lspMsg1.get("method").asString)
+        val wireParams1 = lspMsg1.getAsJsonObject("params")
+        assertEquals("refactor.perform", wireParams1.get("command").asString)
+        // Null optional fields must be omitted (not serialized as JSON null) because DAS uses allowsUndefined: true, allowsNull: false
+        assertFalse("formAnswers must be omitted when null", wireParams1.has("formAnswers"))
+        assertFalse("formFields must be omitted when null", wireParams1.has("formFields"))
+        assertFalse("data must be omitted when null", wireParams1.has("data"))
+
+        val response1Json = """
+            {
+              "id": "$req1Id",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "$req1Id",
+                  "result": {
+                    "command": "refactor.perform",
+                    "arguments": [
+                      { "kind": "extract_method", "file": "/test/a.dart", "offset": 10 }
+                    ],
+                    "data": { "offset": 42 },
+                    "formFields": [
+                      {
+                        "id": "name",
+                        "description": "Method name",
+                        "required": true,
+                        "default": "newMethod",
+                        "type": {
+                          "kind": "string",
+                          "validators": [
+                            {
+                              "kind": "regex",
+                              "pattern": "^[a-zA-Z_${'$'}][a-zA-Z0-9_${'$'}]*${'$'}",
+                              "matchIsValid": true,
+                              "message": "Method name must be a valid identifier.",
+                              "severity": 3
+                            },
+                            {
+                              "kind": "regex",
+                              "pattern": "^_*[a-z][a-zA-Z0-9_${'$'}]*${'$'}",
+                              "matchIsValid": true,
+                              "message": "Name should start with a lowercase letter.",
+                              "severity": 2
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "destination",
+                        "description": "Move to file",
+                        "required": true,
+                        "default": "file:///test/new_file.dart",
+                        "type": {
+                          "kind": "file",
+                          "existence": 3,
+                          "type": 1,
+                          "filters": ["dart"]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        capturedListener.onResponse(response1Json)
+
+        val resolved1 = future1.get(5, TimeUnit.SECONDS)
+        assertNotNull(resolved1)
+        assertEquals("refactor.perform", resolved1.command)
+        val fields = requireNotNull(resolved1.formFields)
+        assertEquals(2, fields.size)
+        val nameField = fields[0]
+        assertEquals("name", nameField.id)
+        assertEquals("Method name", nameField.description)
+        assertTrue(nameField.required)
+        assertEquals("newMethod", nameField.defaultValue)
+        assertEquals("string", nameField.type.kind)
+        val validators = requireNotNull(nameField.type.validators)
+        assertEquals(2, validators.size)
+        assertEquals(RegexValidator.SEVERITY_ERROR, validators[0].severity)
+        assertEquals(RegexValidator.SEVERITY_WARNING, validators[1].severity)
+
+        val fileField = fields[1]
+        assertEquals("destination", fileField.id)
+        assertEquals("file:///test/new_file.dart", fileField.defaultValue)
+        assertEquals("file", fileField.type.kind)
+        assertEquals(FormFieldType.FILE_EXISTENCE_NEW or FormFieldType.FILE_EXISTENCE_EXISTING, fileField.type.existence)
+        assertEquals(FormFieldType.FILE_TYPE_REGULAR, fileField.type.type)
+        assertEquals(listOf("dart"), fileField.type.filters)
+
+        // Turn 2: submit formAnswers and receive resolved command with formFields omitted
+        capturedRequests.clear()
+        val submitParams = resolved1.copy(
+            formAnswers = listOf(
+                FormAnswer("name", "extractedHelper"),
+                FormAnswer("destination", "file:///test/extracted.dart"),
+            ),
+        )
+        val future2 = bridgeServer.resolveCommand(submitParams)
+        val req2 = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" })
+        val req2Id = req2.get("id").asString
+        val wireParams2 = req2.getAsJsonObject("params").getAsJsonObject("lspMessage").getAsJsonObject("params")
+        assertEquals("42", wireParams2.getAsJsonObject("data").get("offset").toString())
+        assertEquals("10", wireParams2.getAsJsonArray("arguments")[0].asJsonObject.get("offset").toString())
+        val wireAnswers = wireParams2.getAsJsonArray("formAnswers")
+        assertEquals(2, wireAnswers.size())
+        assertEquals("name", wireAnswers[0].asJsonObject.get("id").asString)
+        assertEquals("extractedHelper", wireAnswers[0].asJsonObject.get("value").asString)
+
+        val response2Json = """
+            {
+              "id": "$req2Id",
+              "result": {
+                "lspResponse": {
+                  "jsonrpc": "2.0",
+                  "id": "$req2Id",
+                  "result": {
+                    "command": "refactor.perform",
+                    "arguments": [
+                      {
+                        "kind": "extract_method",
+                        "file": "/test/a.dart",
+                        "options": { "name": "extractedHelper" }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        capturedListener.onResponse(response2Json)
+
+        val resolved2 = future2.get(5, TimeUnit.SECONDS)
+        assertNotNull(resolved2)
+        assertTrue("formFields should be null/empty when fully resolved", resolved2.formFields.isNullOrEmpty())
+    }
+
     private class MockLanguageClient : DartLanguageClient {
         var publishedDiagnostics: PublishDiagnosticsParams? = null
         var publishedClosingLabels: DartPublishClosingLabelsParams? = null
