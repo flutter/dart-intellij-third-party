@@ -16,9 +16,19 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   (excludes `source` / `source.*` code actions from `Alt+Enter` intentions), `DartLspCompletionSupport`,
   `DartLspSemanticTokensSupport`, and `DartLsp4jClient`.
 - `DartLspServerSupportProvider`: provider registered in plugin.xml.
-- `DartLanguageServer`: custom protocol extensions (`dart/diagnosticServer`, `dart/connectToDtd`),
-  `DartLanguageClient` (`dart/textDocument/publishClosingLabels`), `DiagnosticServerResult`,
-  `ConnectToDtdParams`, and the `DartLspService` object.
+- `DartLanguageServer`: custom protocol extensions (`dart/diagnosticServer`, `dart/connectToDtd`,
+  `command/resolve`), `DartLanguageClient` (`dart/textDocument/publishClosingLabels`),
+  `DiagnosticServerResult`, `ConnectToDtdParams`, interactive form protocol models
+  (`InteractiveExecuteCommandParams`, `FormField`, `FormFieldType`, `RegexValidator`, `FormAnswer`),
+  and the `DartLspService` object.
+- `DartInteractiveFormValidator`: client-side validation (`RegexValidator`, number, file extension /
+  existence / type), URI/path conversion, and `FormAnswer` collection for `command/resolve` forms.
+- `DartInteractiveFormDialog`: modal Swing `DialogWrapper` rendering `FormField` controls with
+  client-side and multi-turn server-side `command/resolve` validation, structural rebuilds, and
+  `Disposable` cleanup for file pickers.
+- `DartLspCommandsSupport`: `LspCommandsSupport` implementation that defers under write locks,
+  resolves commands via `command/resolve`, notifies on null responses, opens
+  `DartInteractiveFormDialog` when `formFields` are returned, and dispatches `workspace/executeCommand`.
 - `DartLspDiagnosticConverter`: converts LSP diagnostics into legacy `AnalysisError`s for the
   Dart Analysis tool window and Project View.
 - `DartLspClosingLabelsService` (with `DartPublishClosingLabelsParams`, `DartLspClosingLabel`):

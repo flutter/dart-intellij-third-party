@@ -1,6 +1,7 @@
 ## Unreleased
 
 ### Added
+- Support interactive forms (`command/resolve`) dialog for LSP code actions and refactorings (experimental feature; requires Dart SDK 3.14.0-137.0.dev or newer) (#889)
 
 ### Changed
 
