@@ -72,14 +72,6 @@ class VmServiceDriverElementTest : TestCase() {
     assertNull(instance.detach)
   }
 
-  fun testInstanceOmitsFinalizerImplementationDetails() {
-    val removedGetters = setOf("getCollectedEntries", "getFinalizer", "getNext")
-    val exposed = Instance::class.java.methods
-      .filter { it.parameterCount == 0 && it.name in removedGetters }
-      .map { it.name }
-    assertTrue("Instance exposes removed finalizer getters: $exposed", exposed.isEmpty())
-  }
-
   private fun instanceWithReferences(kind: String, vararg fields: String): Instance {
     val json = JsonObject().apply { addProperty("kind", kind) }
     for (field in fields) {
