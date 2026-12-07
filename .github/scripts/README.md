@@ -39,7 +39,7 @@ Actions → *Assign reviewers* → *Run workflow*. Set `only_pr` to a PR number,
 
 ## Kill switch and rollback
 1. Set `ASSIGN_DRY_RUN` to anything other than `false` (takes effect immediately), or run `gh workflow disable assign-reviewers.yaml`.
-2. Restore automatic requests by reverting the PR that emptied `.github/CODEOWNERS` (it brings back `* @helin24 @pq`). Without this step, new PRs get no automatic reviewer while the workflow is off.
+2. Restore automatic requests by adding `* @helin24 @pq` back to `.github/CODEOWNERS` (or reverting #903). Without this step, new PRs get no automatic reviewer while the workflow is off.
 
 ## Run the tests
 The presubmit job `assign-reviewers-tests` runs these on every PR. To run them locally:
