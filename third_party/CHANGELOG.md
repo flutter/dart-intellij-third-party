@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- Migrating server lifecycle actions (`Restart Dart Analysis Server`, `Reanalyze Dart Sources`, and cache invalidation) to LSP (`dart/reanalyze` requires Dart SDK 3.14.0-252.0.dev or newer) (#830)
 
 ### Removed
 
