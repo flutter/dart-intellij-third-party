@@ -5,6 +5,7 @@
 ### Changed
 
 ### Removed
+- Legacy Bazel and `dart.projects.without.pubspec` support (#884)
 
 ### Fixed
 - Avoid `NoClassDefFoundError` for `XLineBreakpointTypeBase` on IntelliJ IDEA 2026.3+ by declaring required `platform`, `lang`, and `xdebugger` module dependencies in `plugin.xml` (fixes #885) (#890)
