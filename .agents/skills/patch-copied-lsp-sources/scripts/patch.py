@@ -1721,7 +1721,7 @@ private class LspRenameTargetFile(
         with open(will_rename_handler_path, "w", encoding="utf-8") as f:
             f.write(will_rename_handler_content)
 
-    # 18. Bounded Go to Implementation backport: IJPL-255205, e6203b62fd594bbd976fc6fa990b6e634584e1b5.
+    # 18. Bounded Go to Implementation backport: IJPL-189562, 67f5675eadc535e5a1e524db1a1715fe68db8b88.
     # Remove once the copied snapshot includes this feature. No downloads or snapshot refresh are needed.
     apply_implementation_navigation_backport(base_dir)
 
@@ -1749,7 +1749,7 @@ def apply_implementation_navigation_backport(base_dir):
         if marker in content:
             return
         if content.count(anchor) != 1:
-            raise RuntimeError(f"IJPL-255205: expected exactly one anchor in {relative}")
+            raise RuntimeError(f"IJPL-189562: expected exactly one anchor in {relative}")
         write_if_changed(relative, content.replace(anchor, replacement))
 
     write_if_changed(source + "api/customization/LspGoToImplementationCustomizer.kt", IMPLEMENTATION_CUSTOMIZER)
@@ -1772,10 +1772,12 @@ def apply_implementation_navigation_backport(base_dir):
 
 
 # Adapted upstream file bodies/snippets, not a new download/copy framework.
-# Provenance: JetBrains/intellij-community e6203b62fd594bbd976fc6fa990b6e634584e1b5 (IJPL-255205):
+# Provenance: JetBrains/intellij-community 67f5675eadc535e5a1e524db1a1715fe68db8b88 (IJPL-189562):
 # platform/lsp/src/api/customization/LspGoToImplementationCustomizer.kt
 # platform/lsp-impl/src/impl/features/navigation/LspGotoImplementation.kt
 # platform/lsp-impl/src/impl/LspRequestExecutor.kt and resources/intellij.platform.lsp.impl.xml
+# Follow-ups: file icons (IJPL-254284 / 587b0c3e0d47c96021695be403124dcf85fb2094)
+# and action-context lookup (IJPL-15727 / 34a36be9bd6f95e660ce3f48f6a23b77729720e3).
 # Local adaptations: isolated dartlsp namespace, LspServer naming/open-file manager,
 # descriptor.findFileByUri instead of dynamicFiles, existing synchronous coordinate/request helpers.
 IMPLEMENTATION_CUSTOMIZER = '''// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
@@ -1792,12 +1794,12 @@ IMPLEMENTATION_CUSTOMIZATION = '''
   /**
    * Customizes Go to Implementation (`textDocument/implementation`).
    * Return [LspGoToImplementationDisabled] to disable this feature.
-   * Backported from IJPL-255205 (e6203b62); remove after the upstream sync includes it.
+   * Backported from IJPL-189562 (67f5675e); remove after the upstream sync includes it.
    */
   open val goToImplementationCustomizer: LspGoToImplementationCustomizer = LspGoToImplementationSupport()
 '''
 
-IMPLEMENTATION_REQUEST = '''  // Backported from IJPL-255205 (e6203b62); remove after the upstream sync includes it.
+IMPLEMENTATION_REQUEST = '''  // Backported from IJPL-189562 (67f5675e); remove after the upstream sync includes it.
   @RequiresReadLock
   @RequiresBackgroundThread
   internal fun getImplementations(file: VirtualFile, offset: Int): List<LocationLink> {
@@ -1813,13 +1815,13 @@ IMPLEMENTATION_REQUEST = '''  // Backported from IJPL-255205 (e6203b62); remove 
 '''
 
 IMPLEMENTATION_CAPABILITY = '''
-  // Backported from IJPL-255205 (e6203b62); remove after the upstream sync includes it.
+  // Backported from IJPL-189562 (67f5675e); remove after the upstream sync includes it.
   internal fun supportsGotoImplementation(file: VirtualFile): Boolean =
     serverCapabilities?.implementationProvider?.let { it.left ?: true }
     ?: hasDynamicCapabilityToHandleThisFile(file, LspDynamicCapabilities.implementation)
 '''
 
-IMPLEMENTATION_EXTENSIONS = '''    <!-- IJPL-255205 (e6203b62): remove this backport after the upstream sync includes it. -->
+IMPLEMENTATION_EXTENSIONS = '''    <!-- IJPL-189562 (67f5675e): remove this backport after the upstream sync includes it. -->
     <pom.declarationSearcher implementation="com.intellij.platform.dartlsp.impl.features.navigation.LspImplementationDeclarationSearcher"/>
     <definitionsScopedSearch implementation="com.intellij.platform.dartlsp.impl.features.navigation.LspDefinitionsScopedSearcher"/>
 '''
@@ -1855,7 +1857,8 @@ import com.intellij.util.IconUtil
 import com.intellij.util.Processor
 import javax.swing.Icon
 
-// Backported from e6203b62fd594bbd976fc6fa990b6e634584e1b5 (IJPL-255205).
+// Backported from 67f5675eadc535e5a1e524db1a1715fe68db8b88 (IJPL-189562).
+// Includes file icons (IJPL-254284 / 587b0c3e) and the action-context check (IJPL-15727 / 34a36be9).
 // Adapted to the local LspServer manager and descriptor URI mapping; remove after the upstream sync includes it.
 /**
  * The first half of the [Go To Implementation][GotoImplementationAction] feature for LSP-backed files.
@@ -1903,7 +1906,7 @@ internal class LspImplementationDeclarationSearcher : PomDeclarationSearcher() {
  */
 internal class LspGotoImplementationTarget(val psiFile: PsiFile, val offsetInFile: Int) : PomNamedTarget {
   companion object {
-    // Dart adapter for IJPL-255205 (e6203b62): keep upstream action-context access in the copied feature.
+    // Dart adapter for the action-context check from IJPL-15727 (34a36be9): keep upstream access in the copied feature.
     // Remove with the rich-PSI adapter when platform lookup handles resolved references itself.
     @JvmStatic
     fun isImplementationAction(): Boolean =

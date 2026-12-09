@@ -396,7 +396,7 @@ class LspServerImpl internal constructor(
 
   internal fun supportsGotoTypeDefinition(): Boolean = serverCapabilities?.typeDefinitionProvider?.let { it.left ?: true } == true
 
-  // Backported from IJPL-255205 (e6203b62); remove after the upstream sync includes it.
+  // Backported from IJPL-189562 (67f5675e); remove after the upstream sync includes it.
   internal fun supportsGotoImplementation(file: VirtualFile): Boolean =
     serverCapabilities?.implementationProvider?.let { it.left ?: true }
     ?: hasDynamicCapabilityToHandleThisFile(file, LspDynamicCapabilities.implementation)

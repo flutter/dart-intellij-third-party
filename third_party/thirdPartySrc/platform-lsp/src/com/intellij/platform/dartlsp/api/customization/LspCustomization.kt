@@ -35,7 +35,7 @@ open class LspCustomization {
   /**
    * Customizes Go to Implementation (`textDocument/implementation`).
    * Return [LspGoToImplementationDisabled] to disable this feature.
-   * Backported from IJPL-255205 (e6203b62); remove after the upstream sync includes it.
+   * Backported from IJPL-189562 (67f5675e); remove after the upstream sync includes it.
    */
   open val goToImplementationCustomizer: LspGoToImplementationCustomizer = LspGoToImplementationSupport()
 

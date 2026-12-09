@@ -29,7 +29,8 @@ import com.intellij.util.IconUtil
 import com.intellij.util.Processor
 import javax.swing.Icon
 
-// Backported from e6203b62fd594bbd976fc6fa990b6e634584e1b5 (IJPL-255205).
+// Backported from 67f5675eadc535e5a1e524db1a1715fe68db8b88 (IJPL-189562).
+// Includes file icons (IJPL-254284 / 587b0c3e) and the action-context check (IJPL-15727 / 34a36be9).
 // Adapted to the local LspServer manager and descriptor URI mapping; remove after the upstream sync includes it.
 /**
  * The first half of the [Go To Implementation][GotoImplementationAction] feature for LSP-backed files.
@@ -77,7 +78,7 @@ internal class LspImplementationDeclarationSearcher : PomDeclarationSearcher() {
  */
 internal class LspGotoImplementationTarget(val psiFile: PsiFile, val offsetInFile: Int) : PomNamedTarget {
   companion object {
-    // Dart adapter for IJPL-255205 (e6203b62): keep upstream action-context access in the copied feature.
+    // Dart adapter for the action-context check from IJPL-15727 (34a36be9): keep upstream access in the copied feature.
     // Remove with the rich-PSI adapter when platform lookup handles resolved references itself.
     @JvmStatic
     fun isImplementationAction(): Boolean =

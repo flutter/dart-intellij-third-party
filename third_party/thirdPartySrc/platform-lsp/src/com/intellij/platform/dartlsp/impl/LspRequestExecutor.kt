@@ -115,7 +115,7 @@ class LspRequestExecutor(
     } ?: emptyList()
   }
 
-  // Backported from IJPL-255205 (e6203b62); remove after the upstream sync includes it.
+  // Backported from IJPL-189562 (67f5675e); remove after the upstream sync includes it.
   @RequiresReadLock
   @RequiresBackgroundThread
   internal fun getImplementations(file: VirtualFile, offset: Int): List<LocationLink> {
