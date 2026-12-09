@@ -868,6 +868,15 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
     # Can be simplified once the intellij-community sync source includes 752ad55221cc and
     # pluginSinceBuild >= 263 (keep the 10s timeout adjustment and trailing-slash directory glob fix
     # until resolved upstream).
+    def replace_or_fail(content, marker, old, new, description):
+        if marker in content:
+            return content, False
+        if old not in content:
+            raise RuntimeError(
+                f"patch.py step 17 ({description}): expected anchor not found and patch marker is absent; "
+                "upstream platform-lsp sources may have changed."
+            )
+        return content.replace(old, new, 1), True
 
     # 17a. Register LspRefactoringEventListener and 253-262 fallback extensions in dart-lsp-impl.xml
     if os.path.exists(xml_path):
@@ -881,9 +890,14 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             '    <renamePsiElementProcessor implementation="com.intellij.platform.dartlsp.impl.platformListeners.LspRenameEventDataFallback" order="last"/>\n'
             '    <moveFileHandler implementation="com.intellij.platform.dartlsp.impl.platformListeners.LspMoveEventDataFallback" order="last"/>'
         )
-        if "LspRenameEventDataFallback" not in xml_content and rename_handler_anchor in xml_content:
-            xml_content = xml_content.replace(rename_handler_anchor, rename_handler_anchor + "\n" + fallback_extensions)
-            xml_modified = True
+        xml_content, changed = replace_or_fail(
+            xml_content,
+            "LspRenameEventDataFallback",
+            rename_handler_anchor,
+            rename_handler_anchor + "\n" + fallback_extensions,
+            "17a dart-lsp-impl.xml fallback extensions",
+        )
+        xml_modified = xml_modified or changed
         listener_anchor = (
             '    <listener topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"\n'
             '              class="com.intellij.platform.dartlsp.impl.platformListeners.LspFileEditorManagerListener"/>'
@@ -892,9 +906,14 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             '    <listener topic="com.intellij.refactoring.listeners.RefactoringEventListener"\n'
             '              class="com.intellij.platform.dartlsp.impl.platformListeners.LspRefactoringEventListener"/>'
         )
-        if "LspRefactoringEventListener" not in xml_content and listener_anchor in xml_content:
-            xml_content = xml_content.replace(listener_anchor, listener_anchor + "\n" + refactoring_listener)
-            xml_modified = True
+        xml_content, changed = replace_or_fail(
+            xml_content,
+            "LspRefactoringEventListener",
+            listener_anchor,
+            listener_anchor + "\n" + refactoring_listener,
+            "17a dart-lsp-impl.xml RefactoringEventListener",
+        )
+        xml_modified = xml_modified or changed
         if xml_modified:
             with open(xml_path, "w", encoding="utf-8") as f:
                 f.write(xml_content)
@@ -909,17 +928,24 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             descriptor_content = f.read()
         modified = False
         file_ops_import = "import org.eclipse.lsp4j.FileOperationsWorkspaceCapabilities"
-        if file_ops_import not in descriptor_content:
-            descriptor_content = descriptor_content.replace(
-                "import org.eclipse.lsp4j.FailureHandlingKind\n",
-                f"import org.eclipse.lsp4j.FailureHandlingKind\n{file_ops_import}\n"
-            )
-            modified = True
+        descriptor_content, changed = replace_or_fail(
+            descriptor_content,
+            file_ops_import,
+            "import org.eclipse.lsp4j.FailureHandlingKind\n",
+            f"import org.eclipse.lsp4j.FailureHandlingKind\n{file_ops_import}\n",
+            "17b LspServerDescriptor.kt FileOperationsWorkspaceCapabilities import",
+        )
+        modified = modified or changed
         old_get_file_path = "  protected open fun getFilePath(file: VirtualFile): String = file.path"
         new_get_file_path = "  @ApiStatus.Internal\n  open fun getFilePath(file: VirtualFile): String = file.path"
-        if old_get_file_path in descriptor_content:
-            descriptor_content = descriptor_content.replace(old_get_file_path, new_get_file_path)
-            modified = True
+        descriptor_content, changed = replace_or_fail(
+            descriptor_content,
+            new_get_file_path,
+            old_get_file_path,
+            new_get_file_path,
+            "17b LspServerDescriptor.kt getFilePath visibility",
+        )
+        modified = modified or changed
         old_symbol_caps = """        symbol = SymbolCapabilities(true).apply {
           symbolKind = SymbolKindCapabilities().apply {
             valueSet = lspCustomization.symbolKindCustomizer.supportedKinds
@@ -936,9 +962,14 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
           willRename = true
         }
       }"""
-        if "FileOperationsWorkspaceCapabilities()" not in descriptor_content and old_symbol_caps in descriptor_content:
-            descriptor_content = descriptor_content.replace(old_symbol_caps, new_symbol_caps)
-            modified = True
+        descriptor_content, changed = replace_or_fail(
+            descriptor_content,
+            "FileOperationsWorkspaceCapabilities()",
+            old_symbol_caps,
+            new_symbol_caps,
+            "17b LspServerDescriptor.kt fileOperations client capabilities",
+        )
+        modified = modified or changed
         if modified:
             with open(descriptor_path, "w", encoding="utf-8") as f:
                 f.write(descriptor_content)
@@ -949,17 +980,24 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             connector_content = f.read()
         modified = False
         init_params_import = "import org.eclipse.lsp4j.InitializeParams"
-        if init_params_import not in connector_content:
-            connector_content = connector_content.replace(
-                "import org.eclipse.lsp4j.InitializeResult\n",
-                f"{init_params_import}\nimport org.eclipse.lsp4j.InitializeResult\n"
-            )
-            modified = True
+        connector_content, changed = replace_or_fail(
+            connector_content,
+            init_params_import,
+            "import org.eclipse.lsp4j.InitializeResult\n",
+            f"{init_params_import}\nimport org.eclipse.lsp4j.InitializeResult\n",
+            "17c Lsp4jServerConnector.kt InitializeParams import",
+        )
+        modified = modified or changed
         old_connect_sig = "  internal fun connect(onSuccess: (InitializeResult) -> Unit) {"
         new_connect_sig = "  internal fun connect(onSuccess: (InitializeParams, InitializeResult) -> Unit) {"
-        if old_connect_sig in connector_content:
-            connector_content = connector_content.replace(old_connect_sig, new_connect_sig)
-            modified = True
+        connector_content, changed = replace_or_fail(
+            connector_content,
+            new_connect_sig,
+            old_connect_sig,
+            new_connect_sig,
+            "17c Lsp4jServerConnector.kt connect signature",
+        )
+        modified = modified or changed
         old_init_server = """  private fun initializeServer(onSuccess: (InitializeResult) -> Unit) {
     logger.debug("$descriptor: initializing LSP server")
 
@@ -984,9 +1022,14 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
         if (result != null) {
           lsp4jServer.initialized(InitializedParams())
           onSuccess(initializeParams, result)"""
-        if old_init_server in connector_content:
-            connector_content = connector_content.replace(old_init_server, new_init_server)
-            modified = True
+        connector_content, changed = replace_or_fail(
+            connector_content,
+            "onSuccess(initializeParams, result)",
+            old_init_server,
+            new_init_server,
+            "17c Lsp4jServerConnector.kt initializeServer",
+        )
+        modified = modified or changed
         if modified:
             with open(connector_path, "w", encoding="utf-8") as f:
                 f.write(connector_content)
@@ -997,12 +1040,14 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             server_content = f.read()
         modified = False
         client_caps_import = "import org.eclipse.lsp4j.ClientCapabilities"
-        if client_caps_import not in server_content:
-            server_content = server_content.replace(
-                "import org.eclipse.lsp4j.CodeLens\n",
-                f"{client_caps_import}\nimport org.eclipse.lsp4j.CodeLens\n"
-            )
-            modified = True
+        server_content, changed = replace_or_fail(
+            server_content,
+            client_caps_import,
+            "import org.eclipse.lsp4j.CodeLens\n",
+            f"{client_caps_import}\nimport org.eclipse.lsp4j.CodeLens\n",
+            "17d LspServerImpl.kt ClientCapabilities import",
+        )
+        modified = modified or changed
         old_server_caps = "  internal val serverCapabilities: ServerCapabilities?"
         new_server_caps = """  /**
    * Holds the effective [ClientCapabilities] sent to the LSP server in [org.eclipse.lsp4j.InitializeParams].
@@ -1016,17 +1061,27 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
     private set
 
   internal val serverCapabilities: ServerCapabilities?"""
-        if "var clientCapabilities: ClientCapabilities?" not in server_content and old_server_caps in server_content:
-            server_content = server_content.replace(old_server_caps, new_server_caps)
-            modified = True
+        server_content, changed = replace_or_fail(
+            server_content,
+            "var clientCapabilities: ClientCapabilities?",
+            old_server_caps,
+            new_server_caps,
+            "17d LspServerImpl.kt clientCapabilities field",
+        )
+        modified = modified or changed
         old_connect_call = """          lsp4jServerConnector.connect { initializeResult ->
             this.initializeResult = initializeResult"""
         new_connect_call = """          lsp4jServerConnector.connect { initializeParams, initializeResult ->
             this.initializeResult = initializeResult
             this.clientCapabilities = initializeParams.capabilities"""
-        if old_connect_call in server_content:
-            server_content = server_content.replace(old_connect_call, new_connect_call)
-            modified = True
+        server_content, changed = replace_or_fail(
+            server_content,
+            "this.clientCapabilities = initializeParams.capabilities",
+            old_connect_call,
+            new_connect_call,
+            "17d LspServerImpl.kt store clientCapabilities on connect",
+        )
+        modified = modified or changed
         if modified:
             with open(lsp_server_impl_path, "w", encoding="utf-8") as f:
                 f.write(server_content)
@@ -1041,17 +1096,24 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             dyn_content = f.read()
         modified = False
         file_op_options_import = "import org.eclipse.lsp4j.FileOperationOptions"
-        if file_op_options_import not in dyn_content:
-            dyn_content = dyn_content.replace(
-                "import org.eclipse.lsp4j.ExecuteCommandRegistrationOptions\n",
-                f"import org.eclipse.lsp4j.ExecuteCommandRegistrationOptions\n{file_op_options_import}\n"
-            )
-            modified = True
+        dyn_content, changed = replace_or_fail(
+            dyn_content,
+            file_op_options_import,
+            "import org.eclipse.lsp4j.ExecuteCommandRegistrationOptions\n",
+            f"import org.eclipse.lsp4j.ExecuteCommandRegistrationOptions\n{file_op_options_import}\n",
+            "17e LspDynamicCapabilities.kt FileOperationOptions import",
+        )
+        modified = modified or changed
         symbol_reg = '    val symbol = registration("workspace/symbol", WorkspaceSymbolRegistrationOptions::class.java)'
         will_rename_reg = '    val willRenameFiles = registration("workspace/willRenameFiles", FileOperationOptions::class.java)'
-        if "val willRenameFiles =" not in dyn_content and symbol_reg in dyn_content:
-            dyn_content = dyn_content.replace(symbol_reg, f"{symbol_reg}\n{will_rename_reg}")
-            modified = True
+        dyn_content, changed = replace_or_fail(
+            dyn_content,
+            "val willRenameFiles =",
+            symbol_reg,
+            f"{symbol_reg}\n{will_rename_reg}",
+            "17e LspDynamicCapabilities.kt willRenameFiles registration",
+        )
+        modified = modified or changed
         if modified:
             with open(dynamic_caps_path, "w", encoding="utf-8") as f:
                 f.write(dyn_content)
@@ -1135,16 +1197,19 @@ internal class LspGlobMatcher {
 }
 """
             modified = True
-        elif "    val globPattern = pattern.glob ?: return false\n" in glob_content:
-            glob_content = glob_content.replace(
+        else:
+            glob_content, changed = replace_or_fail(
+                glob_content,
+                "rawGlobPattern.trimEnd('/')",
                 "    val globPattern = pattern.glob ?: return false\n",
                 """    val rawGlobPattern = pattern.glob ?: return false
     // Dart patch (IJPL-249183): trim trailing slashes on directory globs (such as Dart's "**/" folder filter),
     // because getPathMatcher("**/") compiles to "glob:{**/,}" while Path.of(path) strips trailing slashes.
     val globPattern = if (isDirectory && rawGlobPattern.length > 1) rawGlobPattern.trimEnd('/') else rawGlobPattern
-"""
+""",
+                "17f LspGlobMatcher.kt trailing-slash directory glob fix",
             )
-            modified = True
+            modified = modified or changed
         if modified:
             with open(glob_matcher_path, "w", encoding="utf-8") as f:
                 f.write(glob_content)
@@ -1260,9 +1325,12 @@ internal class LspMoveEventDataFallback : MoveFileHandler() {
     if os.path.exists(refactoring_listener_path):
         with open(refactoring_listener_path, "r", encoding="utf-8") as f:
             existing_listener_content = f.read()
-    if existing_listener_content != refactoring_listener_content and (
-        existing_listener_content is None or "LspRenameEventDataFallback" not in existing_listener_content
-    ):
+        if "Dart patch (IJPL-249183)" not in existing_listener_content:
+            raise RuntimeError(
+                "patch.py step 17g: LspRefactoringEventListener.kt already exists without Dart patch marker; "
+                "reconcile/retire step 17 instead of overwriting upstream."
+            )
+    if existing_listener_content != refactoring_listener_content:
         os.makedirs(os.path.dirname(refactoring_listener_path), exist_ok=True)
         with open(refactoring_listener_path, "w", encoding="utf-8") as f:
             f.write(refactoring_listener_content)
@@ -1453,7 +1521,13 @@ internal object LspWillRenameFilesHandler {
    * [workspace/willRenameFiles](https://microsoft.github.io/language-server-protocol/specification/#workspace_willRenameFiles)
    * request before a Rename or Move refactoring changes the files, and applies the edits from the servers in the command of the refactoring.
    */
-  internal fun renameOrMoveRefactoringStarted(project: Project, refactoringId: String, beforeData: RefactoringEventData) {
+  internal fun renameOrMoveRefactoringStarted(
+    project: Project,
+    refactoringId: String,
+    beforeData: RefactoringEventData,
+    renamesKey: Key<Map<PsiElement, String>>? = RENAMES_KEY,
+    targetElementKey: Key<PsiElement>? = TARGET_ELEMENT_KEY,
+  ) {
     val lspServers = LspServerManagerImpl.getInstanceImpl(project).getAllRunningServers()
       .filter { it.clientCapabilities?.workspace?.fileOperations?.willRename == true }
     if (lspServers.isEmpty()) return
@@ -1468,8 +1542,8 @@ internal object LspWillRenameFilesHandler {
     }
 
     val plannedRenames = when (refactoringId) {
-      RENAME_REFACTORING_ID -> getPlannedRenamesFromRenameRefactoring(project, beforeData)
-      MOVE_REFACTORING_ID -> getPlannedRenamesFromMoveRefactoring(project, beforeData)
+      RENAME_REFACTORING_ID -> getPlannedRenamesFromRenameRefactoring(project, beforeData, renamesKey)
+      MOVE_REFACTORING_ID -> getPlannedRenamesFromMoveRefactoring(project, beforeData, targetElementKey)
       else -> emptyList()
     }
     if (plannedRenames.isEmpty()) return
@@ -1483,9 +1557,13 @@ internal object LspWillRenameFilesHandler {
     }
   }
 
-  private fun getPlannedRenamesFromRenameRefactoring(project: Project, beforeData: RefactoringEventData): List<LspPlannedRename> {
-    val renames = (if (RENAMES_KEY != null) {
-      beforeData.getUserData(RENAMES_KEY)
+  private fun getPlannedRenamesFromRenameRefactoring(
+    project: Project,
+    beforeData: RefactoringEventData,
+    renamesKey: Key<Map<PsiElement, String>>?,
+  ): List<LspPlannedRename> {
+    val renames = (if (renamesKey != null) {
+      beforeData.getUserData(renamesKey)
     }
     else {
       findFallbackRename(project, beforeData.getUserData(RefactoringEventData.PSI_ELEMENT_KEY))
@@ -1497,10 +1575,14 @@ internal object LspWillRenameFilesHandler {
     }
   }
 
-  private fun getPlannedRenamesFromMoveRefactoring(project: Project, beforeData: RefactoringEventData): List<LspPlannedRename> {
+  private fun getPlannedRenamesFromMoveRefactoring(
+    project: Project,
+    beforeData: RefactoringEventData,
+    targetElementKey: Key<PsiElement>?,
+  ): List<LspPlannedRename> {
     val elements = beforeData.getUserData(RefactoringEventData.PSI_ELEMENT_ARRAY_KEY) ?: return emptyList()
-    val targetDir = (if (TARGET_ELEMENT_KEY != null) {
-      beforeData.getUserData(TARGET_ELEMENT_KEY) as? PsiDirectory
+    val targetDir = (if (targetElementKey != null) {
+      beforeData.getUserData(targetElementKey) as? PsiDirectory
     }
     else {
       findFallbackMoveTarget(project, elements)
@@ -1629,9 +1711,12 @@ private class LspRenameTargetFile(
     if os.path.exists(will_rename_handler_path):
         with open(will_rename_handler_path, "r", encoding="utf-8") as f:
             existing_handler_content = f.read()
-    if existing_handler_content != will_rename_handler_content and (
-        existing_handler_content is None or "hasPlatformRenamesKey" not in existing_handler_content
-    ):
+        if "Dart patch (IJPL-249183)" not in existing_handler_content:
+            raise RuntimeError(
+                "patch.py step 17h: LspWillRenameFilesHandler.kt already exists without Dart patch marker; "
+                "reconcile/retire step 17 instead of overwriting upstream."
+            )
+    if existing_handler_content != will_rename_handler_content:
         os.makedirs(os.path.dirname(will_rename_handler_path), exist_ok=True)
         with open(will_rename_handler_path, "w", encoding="utf-8") as f:
             f.write(will_rename_handler_content)

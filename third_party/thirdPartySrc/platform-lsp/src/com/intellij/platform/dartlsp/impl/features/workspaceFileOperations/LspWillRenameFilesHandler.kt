@@ -178,7 +178,13 @@ internal object LspWillRenameFilesHandler {
    * [workspace/willRenameFiles](https://microsoft.github.io/language-server-protocol/specification/#workspace_willRenameFiles)
    * request before a Rename or Move refactoring changes the files, and applies the edits from the servers in the command of the refactoring.
    */
-  internal fun renameOrMoveRefactoringStarted(project: Project, refactoringId: String, beforeData: RefactoringEventData) {
+  internal fun renameOrMoveRefactoringStarted(
+    project: Project,
+    refactoringId: String,
+    beforeData: RefactoringEventData,
+    renamesKey: Key<Map<PsiElement, String>>? = RENAMES_KEY,
+    targetElementKey: Key<PsiElement>? = TARGET_ELEMENT_KEY,
+  ) {
     val lspServers = LspServerManagerImpl.getInstanceImpl(project).getAllRunningServers()
       .filter { it.clientCapabilities?.workspace?.fileOperations?.willRename == true }
     if (lspServers.isEmpty()) return
@@ -193,8 +199,8 @@ internal object LspWillRenameFilesHandler {
     }
 
     val plannedRenames = when (refactoringId) {
-      RENAME_REFACTORING_ID -> getPlannedRenamesFromRenameRefactoring(project, beforeData)
-      MOVE_REFACTORING_ID -> getPlannedRenamesFromMoveRefactoring(project, beforeData)
+      RENAME_REFACTORING_ID -> getPlannedRenamesFromRenameRefactoring(project, beforeData, renamesKey)
+      MOVE_REFACTORING_ID -> getPlannedRenamesFromMoveRefactoring(project, beforeData, targetElementKey)
       else -> emptyList()
     }
     if (plannedRenames.isEmpty()) return
@@ -208,9 +214,13 @@ internal object LspWillRenameFilesHandler {
     }
   }
 
-  private fun getPlannedRenamesFromRenameRefactoring(project: Project, beforeData: RefactoringEventData): List<LspPlannedRename> {
-    val renames = (if (RENAMES_KEY != null) {
-      beforeData.getUserData(RENAMES_KEY)
+  private fun getPlannedRenamesFromRenameRefactoring(
+    project: Project,
+    beforeData: RefactoringEventData,
+    renamesKey: Key<Map<PsiElement, String>>?,
+  ): List<LspPlannedRename> {
+    val renames = (if (renamesKey != null) {
+      beforeData.getUserData(renamesKey)
     }
     else {
       findFallbackRename(project, beforeData.getUserData(RefactoringEventData.PSI_ELEMENT_KEY))
@@ -222,10 +232,14 @@ internal object LspWillRenameFilesHandler {
     }
   }
 
-  private fun getPlannedRenamesFromMoveRefactoring(project: Project, beforeData: RefactoringEventData): List<LspPlannedRename> {
+  private fun getPlannedRenamesFromMoveRefactoring(
+    project: Project,
+    beforeData: RefactoringEventData,
+    targetElementKey: Key<PsiElement>?,
+  ): List<LspPlannedRename> {
     val elements = beforeData.getUserData(RefactoringEventData.PSI_ELEMENT_ARRAY_KEY) ?: return emptyList()
-    val targetDir = (if (TARGET_ELEMENT_KEY != null) {
-      beforeData.getUserData(TARGET_ELEMENT_KEY) as? PsiDirectory
+    val targetDir = (if (targetElementKey != null) {
+      beforeData.getUserData(targetElementKey) as? PsiDirectory
     }
     else {
       findFallbackMoveTarget(project, elements)

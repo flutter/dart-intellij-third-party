@@ -5,47 +5,61 @@
  */
 package com.jetbrains.lang.dart.ide.refactoring
 
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.psi.PsiDirectory
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.dartlsp.api.LspServerManager
+import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiReference
 import com.intellij.psi.search.SearchScope
-import com.intellij.refactoring.rename.RenamePsiElementProcessor
+import com.intellij.refactoring.rename.RenamePsiFileProcessor
+import com.jetbrains.lang.dart.lsp.DartLspServerSupportProvider
 import com.jetbrains.lang.dart.psi.DartFile
+import com.jetbrains.lang.dart.psi.impl.DartFileReference
 import com.jetbrains.lang.dart.sdk.DartSdk
-import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
 
 /**
- * Suppresses [com.jetbrains.lang.dart.psi.impl.DartFileReference] PSI usages when renaming
- * Dart files and directories.
+ * Filters out [DartFileReference] PSI usages when renaming Dart files while a `willRename`-capable
+ * Dart LSP server is running.
  *
- * The `workspace/willRenameFiles` request and workspace edit application are handled by the
- * platform LSP `LspWillRenameFilesHandler` (IJPL-249183) on `refactoringStarted`. Without this
- * processor (`order="first"`), `RenameProcessor.findUsages` would collect `DartFileReference`
- * usages beforehand (which remain for local file-level Find Usages) and `handleElementRename`
- * would later re-slice already-updated import URIs using stale cached ranges.
+ * The `workspace/willRenameFiles` request and workspace edit application for Dart files and
+ * directories are handled by the platform LSP `LspWillRenameFilesHandler` (IJPL-249183) on
+ * `refactoringStarted`. Without this processor (`order="first"`), `RenameProcessor.findUsages`
+ * would collect [DartFileReference] usages beforehand (which remain for local file-level Find
+ * Usages) and `handleElementRename` would later re-slice already-updated import URIs using stale
+ * cached ranges.
+ *
+ * Non-Dart references to renamed files (e.g., Markdown or HTML links) are preserved via
+ * [RenamePsiFileProcessor.findReferences], and directories are left to the default platform
+ * processor because [DartFileReference] never resolves to a directory. If no Dart LSP server is
+ * running, [canProcessElement] returns `false` so local [DartFileReference] rename acts as a
+ * fallback.
  */
-class DartLspRenamePsiElementProcessor : RenamePsiElementProcessor() {
+class DartLspRenamePsiElementProcessor internal constructor(
+    private val hasRunningWillRenameServer: (Project, VirtualFile) -> Boolean
+) : RenamePsiFileProcessor() {
+
+    @Suppress("unused") // Instantiated by IntelliJ platform via plugin.xml.
+    constructor() : this(::defaultHasRunningWillRenameServer)
 
     override fun canProcessElement(element: PsiElement): Boolean {
-        val project = element.project
-        if (DartSdk.getDartSdk(project) == null) {
+        if (element !is DartFile) {
             return false
         }
 
-        val fileIndex = ProjectFileIndex.getInstance(project)
-        return when (element) {
-            is DartFile -> {
-                val vFile = element.virtualFile ?: return false
-                fileIndex.isInContent(vFile)
-            }
-            is PsiDirectory -> {
-                val vFile = element.virtualFile
-                val module = fileIndex.getModuleForFile(vFile) ?: return false
-                DartSdkLibUtil.isDartSdkEnabled(module)
-            }
-            else -> false
+        val project = element.project
+        if (project.isDisposed || DartSdk.getDartSdk(project) == null) {
+            return false
         }
+
+        val vFile = element.virtualFile ?: return false
+        if (!ProjectFileIndex.getInstance(project).isInContent(vFile)) {
+            return false
+        }
+
+        return hasRunningWillRenameServer(project, vFile)
     }
 
     override fun findReferences(
@@ -53,7 +67,22 @@ class DartLspRenamePsiElementProcessor : RenamePsiElementProcessor() {
         searchScope: SearchScope,
         searchInCommentsAndStrings: Boolean
     ): Collection<PsiReference> {
-        // Return empty collection so DartFileReference does not duplicate or corrupt LSP edits.
-        return emptyList()
+        // Filter out DartFileReference so it does not duplicate or corrupt LSP edits, while
+        // preserving non-Dart references (e.g. Markdown, HTML) to the renamed file.
+        return super.findReferences(element, searchScope, searchInCommentsAndStrings)
+            .filterNot { it is DartFileReference }
+    }
+
+    companion object {
+        private fun defaultHasRunningWillRenameServer(project: Project, file: VirtualFile): Boolean {
+            if (project.isDisposed) return false
+            return LspServerManager.getInstance(project)
+                .getServersForProvider(DartLspServerSupportProvider::class.java)
+                .any { server ->
+                    server.state == LspServerState.Running &&
+                        server.descriptor.roots.any { root -> VfsUtilCore.isAncestor(root, file, false) } &&
+                        server.descriptor.clientCapabilities.workspace?.fileOperations?.willRename == true
+                }
+        }
     }
 }

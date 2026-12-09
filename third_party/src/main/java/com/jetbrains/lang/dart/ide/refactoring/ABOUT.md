@@ -27,9 +27,12 @@ Variable, and Inline instead run as LSP `textDocument/codeAction` refactorings
 - `ServerRefactoringDialog`: the shared preview and status dialog.
 - `DartRefactoringSupportProvider`: connects the extract handlers to the
   platform.
-- `DartLspRenamePsiElementProcessor`: `renamePsiElementProcessor` (`order="first"`)
-  that suppresses `DartFileReference` PSI rename usages when renaming
-  Dart files and directories.
+- `DartLspRenamePsiElementProcessor`: `renamePsiElementProcessor` (`order="first"`,
+  extending `RenamePsiFileProcessor`) that filters out `DartFileReference` PSI rename
+  usages when renaming Dart files while a `willRename`-capable Dart LSP server is
+  running (preserving non-Dart references and falling back to local `DartFileReference`
+  rename when no LSP server is running; directory renames are left to the default
+  platform processor).
 - `DartLspRefactoringHelper`: object that turns the caret or selection into a
   `textDocument/codeAction` request (`refactor.extract` / `refactor.inline`),
   picks the matching enabled action by title, and applies it. Shows an error
@@ -48,9 +51,9 @@ Variable, and Inline instead run as LSP `textDocument/codeAction` refactorings
 - The LSP extract/inline path runs only when
   `DartConfigurable.isLspCodeActionsEnabled(project)` is true and a Dart SDK
   is configured.
-- `DartLspRenamePsiElementProcessor.findReferences` returns nothing so
-  `DartFileReference` does not duplicate or corrupt edits applied by
-  `LspWillRenameFilesHandler`.
+- `DartLspRenamePsiElementProcessor.findReferences` filters out
+  `DartFileReference` (preserving non-Dart references) so `DartFileReference`
+  does not duplicate or corrupt edits applied by `LspWillRenameFilesHandler`.
 
 ## Side Effects
 

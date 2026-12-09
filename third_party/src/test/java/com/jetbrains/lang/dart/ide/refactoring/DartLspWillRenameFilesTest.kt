@@ -20,13 +20,20 @@ import com.google.gson.JsonParser
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.command.CommandProcessor
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.BaseProjectDirectories
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.platform.dartlsp.impl.LspGlobMatcher
+import com.intellij.platform.dartlsp.impl.features.workspaceFileOperations.LspWillRenameFilesHandler
+import com.intellij.platform.dartlsp.impl.platformListeners.MOVE_REFACTORING_ID
+import com.intellij.platform.dartlsp.impl.platformListeners.RENAME_REFACTORING_ID
+import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
+import com.intellij.refactoring.listeners.RefactoringEventData
 import com.intellij.refactoring.move.moveFilesOrDirectories.MoveFilesOrDirectoriesProcessor
 import com.intellij.refactoring.rename.RenameProcessor
 import com.intellij.testFramework.PlatformTestUtil
@@ -234,6 +241,10 @@ class DartLspWillRenameFilesTest : DartCodeInsightFixtureTestCase() {
 
         startBridgeAndAwaitRunning()
 
+        val processor = DartLspRenamePsiElementProcessor()
+        assertTrue(processor.canProcessElement(childPsiFile))
+        assertFalse(processor.canProcessElement(oldDir))
+
         val descriptor = DartLspServerDescriptor(project)
         val expectedOldUri = descriptor.getFileUri(oldDir.virtualFile)
         val expectedNewUri = expectedOldUri.removeSuffix("old_dir") + "new_dir"
@@ -373,6 +384,102 @@ class DartLspWillRenameFilesTest : DartCodeInsightFixtureTestCase() {
             capturedWillRenameRequests.size
         )
         assertEquals("b.dart", dartFile.virtualFile.name)
+    }
+
+    fun testRenameDartFileWithInjectedPlatformRenamesKey() {
+        val oldPsiFile = myFixture.addFileToProject("lib/old_key_rename.dart", "class Foo {}")
+        val mainPsiFile = myFixture.addFileToProject("lib/main.dart", "import 'old_key_rename.dart';\n")
+        val oldVirtualFile = oldPsiFile.virtualFile
+        val mainVirtualFile = mainPsiFile.virtualFile
+
+        startBridgeAndAwaitRunning()
+
+        val descriptor = DartLspServerDescriptor(project)
+        val expectedOldUri = descriptor.getFileUri(oldVirtualFile)
+        val expectedNewUri = expectedOldUri.removeSuffix("old_key_rename.dart") + "new_key_rename.dart"
+        val mainUri = descriptor.getFileUri(mainVirtualFile)
+
+        willRenameHandler = {
+            buildWorkspaceEditResult(
+                uri = mainUri,
+                startLine = 0,
+                startChar = 7,
+                endLine = 0,
+                endChar = 28,
+                newText = "'new_key_rename.dart'"
+            )
+        }
+
+        val testRenamesKey = Key.create<Map<PsiElement, String>>("test.RENAMES_KEY")
+        val beforeData = RefactoringEventData().apply {
+            putUserData(testRenamesKey, mapOf(oldPsiFile to "new_key_rename.dart"))
+        }
+
+        CommandProcessor.getInstance().executeCommand(project, {
+            LspWillRenameFilesHandler.renameOrMoveRefactoringStarted(
+                project,
+                RENAME_REFACTORING_ID,
+                beforeData,
+                renamesKey = testRenamesKey
+            )
+        }, "Test Rename", null)
+
+        assertEquals(1, capturedWillRenameRequests.size)
+        val files = capturedWillRenameRequests.single().getAsJsonObject("params").getAsJsonArray("files")
+        assertEquals(1, files.size())
+        assertEquals(expectedOldUri, files[0].asJsonObject.get("oldUri").asString)
+        assertEquals(expectedNewUri, files[0].asJsonObject.get("newUri").asString)
+
+        val mainDoc = checkNotNull(FileDocumentManager.getInstance().getDocument(mainVirtualFile))
+        assertEquals("import 'new_key_rename.dart';\n", mainDoc.text)
+    }
+
+    fun testMoveDartFileWithInjectedPlatformTargetElementKey() {
+        val movedPsiFile = myFixture.addFileToProject("lib/src/key_move.dart", "import 'bar.dart';\n")
+        myFixture.addFileToProject("lib/src/bar.dart", "class Bar {}\n")
+        val srcDir = checkNotNull(movedPsiFile.containingDirectory)
+        val libDir = checkNotNull(srcDir.parentDirectory)
+
+        startBridgeAndAwaitRunning()
+
+        val descriptor = DartLspServerDescriptor(project)
+        val expectedOldUri = descriptor.getFileUri(movedPsiFile.virtualFile)
+        val expectedNewUri = descriptor.getFileUri(libDir.virtualFile) + "/key_move.dart"
+
+        willRenameHandler = {
+            buildWorkspaceEditResult(
+                uri = expectedOldUri,
+                startLine = 0,
+                startChar = 7,
+                endLine = 0,
+                endChar = 17,
+                newText = "'src/bar.dart'"
+            )
+        }
+
+        val testTargetElementKey = Key.create<PsiElement>("test.TARGET_ELEMENT_KEY")
+        val beforeData = RefactoringEventData().apply {
+            addElements(arrayOf(movedPsiFile))
+            putUserData(testTargetElementKey, libDir)
+        }
+
+        CommandProcessor.getInstance().executeCommand(project, {
+            LspWillRenameFilesHandler.renameOrMoveRefactoringStarted(
+                project,
+                MOVE_REFACTORING_ID,
+                beforeData,
+                targetElementKey = testTargetElementKey
+            )
+        }, "Test Move", null)
+
+        assertEquals(1, capturedWillRenameRequests.size)
+        val files = capturedWillRenameRequests.single().getAsJsonObject("params").getAsJsonArray("files")
+        assertEquals(1, files.size())
+        assertEquals(expectedOldUri, files[0].asJsonObject.get("oldUri").asString)
+        assertEquals(expectedNewUri, files[0].asJsonObject.get("newUri").asString)
+
+        val movedDoc = checkNotNull(FileDocumentManager.getInstance().getDocument(movedPsiFile.virtualFile))
+        assertEquals("import 'src/bar.dart';\n", movedDoc.text)
     }
 
     private fun startBridgeAndAwaitRunning() {
