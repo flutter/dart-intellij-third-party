@@ -18,11 +18,15 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /**
  * A project template backed by `dart create`.
  */
 class DartCreateProjectTemplate extends DartProjectTemplate {
+  /** The `dart create` template ids that analytics report by name; any other id is reported as "other". */
+  static final Set<String> KNOWN_TEMPLATE_IDS = Set.of("cli", "console", "console-simple", "package", "server-shelf", "web");
+
   private final @NotNull DartCreate myDartCreate;
   private final @NotNull DartCreate.DartCreateTemplate myTemplate;
 
@@ -30,6 +34,12 @@ class DartCreateProjectTemplate extends DartProjectTemplate {
     super(template.myLabel, template.myDescription);
     myDartCreate = dartCreate;
     myTemplate = template;
+  }
+
+  @Override
+  @NotNull String getAnalyticsId() {
+    // The ids come from the SDK's `dart create --list-templates` output, so only known ones are passed on.
+    return KNOWN_TEMPLATE_IDS.contains(myTemplate.myId) ? myTemplate.myId : super.getAnalyticsId();
   }
 
   @Override

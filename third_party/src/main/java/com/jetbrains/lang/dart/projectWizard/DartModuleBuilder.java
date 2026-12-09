@@ -15,6 +15,7 @@ import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleType;
 import com.intellij.openapi.module.WebModuleBuilder;
 import com.intellij.openapi.module.WebModuleTypeBase;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ContentEntry;
@@ -26,6 +27,9 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
+import com.jetbrains.lang.dart.analytics.ProjectWizardData;
 import com.jetbrains.lang.dart.ide.actions.DartPubGetAction;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil;
@@ -105,30 +109,91 @@ public final class DartModuleBuilder extends ModuleBuilder {
                            final @NotNull DartProjectWizardData wizardData) {
     setupSdk(modifiableRootModel, wizardData);
 
+    final Project project = modifiableRootModel.getProject();
     if (wizardData.myTemplate != null) {
-      ApplicationManager.getApplication().executeOnPooledThread(() -> {
-        try {
-          final Module module = modifiableRootModel.getModule();
-          final String dartSdkPath = wizardData.dartSdkPath;
-          final Collection<VirtualFile> generatedFiles = wizardData.myTemplate.generateProject(
-                  dartSdkPath,
-                  module,
-                  baseDir
-          );
-
-          WriteAction.runAndWait(() -> {
-            for (VirtualFile file : generatedFiles) {
-              file.refresh(false, true);
-            }
-          });
-
-          if (!generatedFiles.isEmpty()) {
-            scheduleFilesOpeningAndPubGet(modifiableRootModel.getModule(), generatedFiles);
-          }
-        }
-        catch (IOException ignore) {/*unlucky*/}
-      });
+      ApplicationManager.getApplication().executeOnPooledThread(
+        () -> generateProjectContent(modifiableRootModel, baseDir, wizardData, wizardData.myTemplate, project));
     }
+    else {
+      reportProjectCreated(project, null, true);
+    }
+  }
+
+  /**
+   * Generates the template's content in the new project or module, and reports the project wizard analytics event for it.
+   * Called on a pooled thread.
+   */
+  static void generateProjectContent(final @NotNull ModifiableRootModel modifiableRootModel,
+                                     final @NotNull VirtualFile baseDir,
+                                     final @NotNull DartProjectWizardData wizardData,
+                                     final @NotNull DartProjectTemplate template,
+                                     final @NotNull Project project) {
+    try {
+      final Module module = modifiableRootModel.getModule();
+      final String dartSdkPath = wizardData.dartSdkPath;
+      final Collection<VirtualFile> generatedFiles;
+      try {
+        generatedFiles = template.generateProject(
+                dartSdkPath,
+                module,
+                baseDir
+        );
+      }
+      catch (IOException | RuntimeException e) {
+        // Also a RuntimeException, not only the IOException handled below: it would otherwise report nothing.
+        reportProjectCreated(project, template, false);
+        throw e;
+      }
+      reportProjectCreated(project, template, true);
+
+      WriteAction.runAndWait(() -> {
+        for (VirtualFile file : generatedFiles) {
+          file.refresh(false, true);
+        }
+      });
+
+      if (!generatedFiles.isEmpty()) {
+        scheduleFilesOpeningAndPubGet(modifiableRootModel.getModule(), generatedFiles);
+      }
+    }
+    catch (IOException ignore) {/*unlucky*/}
+  }
+
+  /**
+   * Reports the project wizard analytics event for a project or module the wizard has set up in {@code project}: the template
+   * (none when the wizard created no sample content) and whether generating its content succeeded. Never the project's name or
+   * location.
+   * <p>
+   * A new project isn't open yet and can't deliver events, so the event is reported once the project is open and Dart support is
+   * usable in it.
+   */
+  private static void reportProjectCreated(final @NotNull Project project,
+                                           final @Nullable DartProjectTemplate template,
+                                           final boolean success) {
+    // Analytics must not fail project creation: failures here are swallowed (a cancellation is passed on).
+    try {
+      if (project.isDisposed()) return;
+      final String outcome = success ? AnalyticsConstants.OUTCOME_SUCCESS : AnalyticsConstants.OUTCOME_ERROR;
+      DartSettingsAnalyticsService.getInstance(project)
+        .reportWhenUsable(new ProjectWizardData(AnalyticsConstants.DART_CREATE, analyticsTemplateFor(template), outcome, project));
+    }
+    catch (ProcessCanceledException e) {
+      throw e;
+    }
+    catch (Exception ignored) {
+    }
+  }
+
+  /**
+   * The template's value in the project wizard analytics event: always one of a fixed set of values, whatever the template returns.
+   */
+  private static @NotNull String analyticsTemplateFor(final @Nullable DartProjectTemplate template) {
+    if (template == null) return AnalyticsConstants.TEMPLATE_NONE;
+    final String id = template.getAnalyticsId();
+    // (Set.of rejects a null lookup.)
+    final boolean known =
+      id != null && (DartCreateProjectTemplate.KNOWN_TEMPLATE_IDS.contains(id) || CmdLineAppTemplate.ANALYTICS_ID.equals(id));
+    return known ? id : AnalyticsConstants.TEMPLATE_OTHER;
   }
 
   private static void setupSdk(final @NotNull ModifiableRootModel modifiableRootModel,
