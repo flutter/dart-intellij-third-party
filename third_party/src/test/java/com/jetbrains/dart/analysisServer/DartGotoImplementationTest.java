@@ -13,9 +13,12 @@
 // limitations under the License.
 package com.jetbrains.dart.analysisServer;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.dart.server.RequestListener;
+import com.google.dart.server.ResponseListener;
 import com.intellij.psi.search.searches.DefinitionsScopedSearch;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
@@ -23,30 +26,43 @@ import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor;
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServerManager;
 import com.jetbrains.lang.dart.lsp.DartLspServerSupportProvider;
 import com.jetbrains.lang.dart.psi.DartClass;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import com.intellij.codeInsight.navigation.GotoTargetHandler;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.OpenFileDescriptor;
+import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.util.Ref;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.platform.dartlsp.api.LspServer;
 import com.intellij.platform.dartlsp.api.LspServerManager;
 import com.intellij.platform.dartlsp.api.LspServerManagerListener;
 import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.intellij.psi.PsiNamedElement;
+import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.RunAll;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.CodeInsightTestUtil;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
+import com.intellij.testFramework.fixtures.impl.TempDirTestFixtureImpl;
 import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.util.DartTestUtils;
+import com.jetbrains.lang.dart.DartFileListener;
+
+import java.nio.file.Path;
 
 import java.util.Arrays;
 import java.util.List;
@@ -54,6 +70,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
     private DartBridgeLspServerManager bridge;
+    private TempDirTestFixtureImpl dependencyFixture;
 
     @Override
     public void setUp() throws Exception {
@@ -72,7 +89,9 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                 PlatformTestUtil.waitWithEventsDispatching("Bridge client stopped",
                     () -> manager.getServersForProvider(DartLspServerSupportProvider.class).isEmpty(), 10);
             }
-        }, super::tearDown).run();
+        }, super::tearDown, () -> {
+            if (dependencyFixture != null) dependencyFixture.tearDown();
+        }).run();
     }
 
     @Override
@@ -125,6 +144,182 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             assertNotNull("The real Dart reference must resolve before the action", reference.resolve());
             startBridge();
             doTestInner(1);
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), previous);
+        }
+    }
+
+    public void testOffersNavigableSdkImplementationOutsideLibraryRoots() {
+        final boolean previous = DartConfigurable.isExperimentalLspFeaturesEnabled(getProject());
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
+            final var source = myFixture.configureByText("sdk_implementation.dart", """
+                import 'dart:collection';
+                int count(Li<caret>stBase<int> items) => items.length;
+                """);
+            myFixture.doHighlighting();
+            final var sdk = DartSdk.getDartSdk(getProject());
+            assertNotNull(sdk);
+            final var sdkFile = LocalFileSystem.getInstance().findFileByNioFile(
+                Path.of(sdk.getHomePath(), "lib", "internal", "internal.dart"));
+            assertNotNull("The SDK must contain the CodeUnits source file", sdkFile);
+            final var document = FileDocumentManager.getInstance().getDocument(sdkFile);
+            assertNotNull(document);
+            final int declaration = document.getText().indexOf("class CodeUnits");
+            assertTrue("The SDK must define CodeUnits", declaration >= 0);
+            final int offset = declaration + "class ".length();
+            final int line = document.getLineNumber(offset);
+            final int column = offset - document.getLineStartOffset(line);
+            final var descriptor = new DartLspServerDescriptor(getProject());
+            final var sourceUri = descriptor.getFileUri(source.getVirtualFile());
+            startBridge();
+
+            final var das = DartAnalysisServerService.getInstance(getProject());
+            final var requests = new CopyOnWriteArrayList<JsonObject>();
+            final var responses = new ConcurrentHashMap<String, JsonObject>();
+            final RequestListener requestListener = json -> {
+                final var request = JsonParser.parseString(json).getAsJsonObject();
+                if (request.has("method")) requests.add(request);
+            };
+            final ResponseListener responseListener = json -> {
+                final var response = JsonParser.parseString(json).getAsJsonObject();
+                if (response.has("id")) responses.put(response.get("id").getAsString(), response);
+            };
+            das.addRequestListener(requestListener);
+            das.addResponseListener(responseListener);
+            try {
+                final var data = collectImplementationTargets();
+                boolean sawCodeUnits = false;
+                for (final var request : requests) {
+                    final var method = request.get("method").getAsString();
+                    assertFalse("No legacy hierarchy fallback", "search.getTypeHierarchy".equals(method));
+                    if (!"lsp.handle".equals(method)) continue;
+                    final var inner = request.getAsJsonObject("params").getAsJsonObject("lspMessage");
+                    if (!"textDocument/implementation".equals(inner.get("method").getAsString())) continue;
+                    final var params = inner.getAsJsonObject("params");
+                    assertEquals(sourceUri, params.getAsJsonObject("textDocument").get("uri").getAsString());
+                    assertEquals(1, params.getAsJsonObject("position").get("line").getAsInt());
+                    assertEquals("int count(Li".length(), params.getAsJsonObject("position").get("character").getAsInt());
+                    final var response = responses.get(request.get("id").getAsString());
+                    assertNotNull("Dart must reply to the implementation request", response);
+                    final var reply = response.getAsJsonObject("result").getAsJsonObject("lspResponse");
+                    assertEquals(inner.get("id"), reply.get("id"));
+                    for (final var location : reply.getAsJsonArray("result")) {
+                        final var item = location.getAsJsonObject();
+                        if (!sdkFile.equals(descriptor.findFileByUri(item.get("uri").getAsString()))) continue;
+                        final var start = item.getAsJsonObject("range").getAsJsonObject("start");
+                        sawCodeUnits |= start.get("line").getAsInt() == line && start.get("character").getAsInt() == column;
+                    }
+                }
+                assertTrue("Dart returned CodeUnits at its SDK declaration", sawCodeUnits);
+                final var candidate = Arrays.stream(data.targets)
+                    .filter(target -> sdkFile.equals(target.getContainingFile().getVirtualFile()) && target.getTextOffset() == offset)
+                    .findFirst().orElse(null);
+                assertNotNull("Go to Implementation must offer the CodeUnits destination returned by Dart", candidate);
+                final var navigation = new OpenFileDescriptor(getProject(), candidate.getContainingFile().getVirtualFile(),
+                    candidate.getTextOffset());
+                final var editor = FileEditorManager.getInstance(getProject()).openTextEditor(navigation, true);
+                assertNotNull("The SDK destination must open in the editor", editor);
+                assertEquals(offset, editor.getCaretModel().getOffset());
+            } finally {
+                das.removeResponseListener(responseListener);
+                das.removeRequestListener(requestListener);
+                NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+            }
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), previous);
+        }
+    }
+
+    public void testNavigatesToImplementationInExternalPathDependency() throws Exception {
+        final boolean previous = DartConfigurable.isExperimentalLspFeaturesEnabled(getProject());
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
+            dependencyFixture = new TempDirTestFixtureImpl();
+            dependencyFixture.setUp();
+            dependencyFixture.createFile("scope_dependency/pubspec.yaml", "name: scope_dependency\n");
+            final String dependencyText = """
+                abstract class Worker {
+                  void work();
+                }
+                class ConcreteWorker implements Worker {
+                  @override
+                  void work() {}
+                }
+                """;
+            final var dependency = dependencyFixture.createFile("scope_dependency/lib/worker.dart", dependencyText);
+            final var dependencyRoot = Path.of(dependencyFixture.getTempDirPath(), "scope_dependency");
+            myFixture.addFileToProject("pubspec.yaml", "name: scope_probe\ndependencies:\n  scope_dependency:\n    path: " +
+                new JsonPrimitive(dependencyRoot.toString().replace('\\', '/')) + "\n");
+            // The package config is the offline equivalent of `dart pub get` for this path dependency.
+            final var packageEntry = new JsonObject();
+            packageEntry.addProperty("name", "scope_dependency");
+            packageEntry.addProperty("rootUri", dependencyRoot.toUri().toString());
+            packageEntry.addProperty("packageUri", "lib/");
+            packageEntry.addProperty("languageVersion", "3.0");
+            final var packages = new JsonArray();
+            packages.add(packageEntry);
+            final var config = new JsonObject();
+            config.addProperty("configVersion", 2);
+            config.add("packages", packages);
+            myFixture.addFileToProject(".dart_tool/package_config.json", config.toString());
+            DartFileListener.scheduleDartPackageRootsUpdate(getProject());
+            final var fileIndex = ProjectFileIndex.getInstance(getProject());
+            PlatformTestUtil.waitWithEventsDispatching("Path dependency is registered as a Dart library",
+                () -> ReadAction.compute(() -> fileIndex.isInLibrary(dependency)), 20);
+            IndexingTestUtil.waitUntilIndexesAreReady(getProject());
+            assertFalse("The package must remain outside project content", fileIndex.isInContent(dependency));
+
+            final var source = myFixture.configureByText("main.dart", """
+                import 'package:scope_dependency/worker.dart';
+                void invoke(Worker worker) { worker.wo<caret>rk(); }
+                void main() => invoke(ConcreteWorker());
+                """);
+            myFixture.doHighlighting();
+            final var reference = source.findReferenceAt(myFixture.getCaretOffset());
+            assertNotNull(reference);
+            final var resolved = reference.resolve();
+            assertNotNull("The imported abstract method must resolve before invoking the action", resolved);
+            assertEquals(dependency, resolved.getContainingFile().getVirtualFile());
+            final var sourceUri = new DartLspServerDescriptor(getProject()).getFileUri(source.getVirtualFile());
+            final int sourceColumn = myFixture.getCaretOffset() - myFixture.getEditor().getDocument().getLineStartOffset(1);
+            startBridge();
+
+            final var das = DartAnalysisServerService.getInstance(getProject());
+            final var requests = new CopyOnWriteArrayList<JsonObject>();
+            final RequestListener listener = json -> {
+                final var request = JsonParser.parseString(json).getAsJsonObject();
+                if (request.has("method")) requests.add(request);
+            };
+            das.addRequestListener(listener);
+            try {
+                final var fileEditorManager = FileEditorManager.getInstance(getProject());
+                final int expectedOffset = dependencyText.indexOf("work() {}");
+                myFixture.performEditorAction(IdeActions.ACTION_GOTO_IMPLEMENTATION);
+                PlatformTestUtil.waitWithEventsDispatching("Navigate to the concrete method in the path dependency",
+                    () -> Arrays.asList(fileEditorManager.getSelectedFiles()).contains(dependency) &&
+                        fileEditorManager.getSelectedTextEditor() != null &&
+                        fileEditorManager.getSelectedTextEditor().getCaretModel().getOffset() == expectedOffset, 10);
+
+                final var implementationRequests = requests.stream()
+                    .filter(request -> "lsp.handle".equals(request.get("method").getAsString()))
+                    .map(request -> request.getAsJsonObject("params").getAsJsonObject("lspMessage"))
+                    .filter(message -> "textDocument/implementation".equals(message.get("method").getAsString()))
+                    .toList();
+                assertFalse("The action must ask Dart for implementations", implementationRequests.isEmpty());
+                for (final var request : implementationRequests) {
+                    final var params = request.getAsJsonObject("params");
+                    assertEquals(sourceUri, params.getAsJsonObject("textDocument").get("uri").getAsString());
+                    assertEquals(1, params.getAsJsonObject("position").get("line").getAsInt());
+                    assertEquals(sourceColumn, params.getAsJsonObject("position").get("character").getAsInt());
+                }
+                assertFalse("The LSP action must not use the legacy hierarchy", requests.stream()
+                    .anyMatch(request -> "search.getTypeHierarchy".equals(request.get("method").getAsString())));
+            } finally {
+                das.removeRequestListener(listener);
+                // Opening a different file queues LSP document sync. Finish it before stopping the bridge.
+                NonBlockingReadActionImpl.waitForAsyncTaskCompletion();
+            }
         } finally {
             DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), previous);
         }
@@ -301,6 +496,12 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
     }
 
     private GotoTargetHandler.GotoData doTestInner(int expectedLength) {
+        final var data = collectImplementationTargets();
+        assertEquals("LSP enabled=" + DartConfigurable.isExperimentalLspFeaturesEnabled(getProject()), expectedLength, data.targets.length);
+        return data;
+    }
+
+    private GotoTargetHandler.GotoData collectImplementationTargets() {
         final var action = ActionManager.getInstance().getAction(IdeActions.ACTION_GOTO_IMPLEMENTATION);
         final var context = SimpleDataContext.builder()
             .add(CommonDataKeys.PROJECT, getProject())
@@ -312,7 +513,6 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             result.set(CodeInsightTestUtil.gotoImplementation(myFixture.getEditor(), myFixture.getFile())));
         final GotoTargetHandler.GotoData data = result.get();
         assertNotNull("LSP enabled=" + DartConfigurable.isExperimentalLspFeaturesEnabled(getProject()) + ": " + myFixture.getFile(), data);
-        assertEquals("LSP enabled=" + DartConfigurable.isExperimentalLspFeaturesEnabled(getProject()), expectedLength, data.targets.length);
         return data;
     }
 

@@ -20,8 +20,6 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.impl.FakePsiElement
-import com.intellij.psi.search.LocalSearchScope
-import com.intellij.psi.search.PsiSearchScopeUtil
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.util.Consumer
 import com.intellij.util.IconUtil
@@ -169,7 +167,6 @@ internal class LspDefinitionsScopedSearcher : QueryExecutorBase<PsiElement, Defi
     val target = sourceElement.target as? LspGotoImplementationTarget ?: return
     val file = target.psiFile.virtualFile ?: return
     val project = queryParameters.project
-    val scope = queryParameters.scope
     val psiManager = PsiManager.getInstance(project)
 
     for (lspServer in LspServerManagerImpl.getInstanceImpl(project).getServersWithThisFileOpen(file)) {
@@ -186,11 +183,7 @@ internal class LspDefinitionsScopedSearcher : QueryExecutorBase<PsiElement, Defi
                               ?.let { getOffsetInDocument(it, range.start) }
                               ?.let { LspImplementationTargetElement(targetPsiFile, it) }
                             ?: targetPsiFile
-        // Local scope needs the exact range: this synthetic element is parented to the file, not the declaration.
-        // Remove this local correction when the upstream implementation searcher enforces the requested scope.
-        val inScope = if (scope is LocalSearchScope) scope.containsRange(targetPsiFile, targetElement.textRange)
-                      else PsiSearchScopeUtil.isInScope(scope, targetElement)
-        if (inScope && !consumer.process(targetElement)) return
+        if (!consumer.process(targetElement)) return
       }
     }
   }

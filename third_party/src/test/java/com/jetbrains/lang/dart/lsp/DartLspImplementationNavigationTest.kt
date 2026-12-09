@@ -23,7 +23,6 @@ import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.dartlsp.api.Lsp4jServer
 import com.intellij.platform.dartlsp.api.LspCommunicationChannel
@@ -32,21 +31,14 @@ import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.platform.dartlsp.impl.LspServerImpl
 import com.intellij.platform.dartlsp.impl.LspServerManagerImpl
-import com.intellij.pom.PomTargetPsiElement
 import com.intellij.psi.PsiElement
-import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiNamedElement
-import com.intellij.psi.search.GlobalSearchScope
-import com.intellij.psi.search.LocalSearchScope
-import com.intellij.psi.search.SearchScope
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
-import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.CodeInsightTestUtil
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.ide.findUsages.DartTargetElementEvaluator
-import com.jetbrains.lang.dart.psi.DartClass
 import com.jetbrains.lang.dart.psi.DartComponentName
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import org.dartlang.analysis.server.protocol.DartLspApplyWorkspaceEditParams
@@ -111,16 +103,8 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
         session.checkNormalizedTargets()
     }
 
-    fun testRestrictedDefinitionsScopeExcludesOutsideImplementation() = withSession { session ->
-        session.checkScopedTargets(restricted = true)
-    }
-
-    fun testAllDefinitionsScopeRetainsBothImplementations() = withSession { session ->
-        session.checkScopedTargets(restricted = false)
-    }
-
-    fun testLocalDefinitionsScopeRetainsOnlyImplementationInsideDeclaration() = withSession { session ->
-        session.checkLocalScopedTargets()
+    fun testImplementationActionOffersTargetsInSeparateFiles() = withSession { session ->
+        session.checkTargetsInSeparateFiles()
     }
 
     // These exercise public target lookup and search with the specified context, not the popup UI.
@@ -281,24 +265,16 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
 
         private fun invoke(
             text: String = "abstract class So<caret>urce {}",
-            collectTargets: Boolean = false,
-            searchScope: SearchScope? = null
+            collectTargets: Boolean = false
         ): Array<PsiElement>? {
             openSource(text)
-            if (!collectTargets && searchScope == null) {
+            if (!collectTargets) {
                 myFixture.performEditorAction(IdeActions.ACTION_GOTO_IMPLEMENTATION)
                 return null
             }
             var targets: Array<PsiElement>? = null
             inActionContext(IdeActions.ACTION_GOTO_IMPLEMENTATION) {
-                if (searchScope == null) {
-                    targets = CodeInsightTestUtil.gotoImplementation(myFixture.editor, myFixture.file)?.targets
-                } else {
-                    val element = requireNotNull(TargetElementUtil.findTargetElement(
-                        myFixture.editor, TargetElementUtil.getInstance().allAccepted))
-                    assertTrue("Implementation action must create an LSP POM target", element is PomTargetPsiElement)
-                    targets = DefinitionsScopedSearch.search(element, searchScope).findAll().toTypedArray()
-                }
+                targets = CodeInsightTestUtil.gotoImplementation(myFixture.editor, myFixture.file)?.targets
             }
             return targets
         }
@@ -380,57 +356,25 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
             }
         }
 
-        fun checkScopedTargets(restricted: Boolean) {
-            val outside = myFixture.addFileToProject("outside.dart", "// outside\nclass Outside {}\n").virtualFile
+        fun checkTargetsInSeparateFiles() {
+            val outside = myFixture.addFileToProject("second.dart", "// second\nclass Second {}\n").virtualFile
             outsideTarget = outside
             result = Either.forLeft(listOf(
                 Location(target.url, Range(Position(1, 6), Position(1, 14))),
-                Location(outside.url, Range(Position(1, 6), Position(1, 13)))
+                Location(outside.url, Range(Position(1, 6), Position(1, 12)))
             ))
-            val fileScope = GlobalSearchScope.fileScope(project, target)
-            assertTrue("Restricted scope must contain the allowed target", fileScope.contains(target))
-            assertFalse("Restricted scope must exclude the outside target", fileScope.contains(outside))
-            val scope = if (restricted) fileScope else GlobalSearchScope.allScope(project)
-            if (!restricted) {
-                assertTrue(scope.contains(target))
-                assertTrue(scope.contains(outside))
+            val targets = requireNotNull(invoke(collectTargets = true))
+            val expected = setOf(target to "// target\nclass ".length, outside to "// second\nclass ".length)
+            assertEquals(expected.size, targets.size)
+            assertEquals(expected, targets.map { it.containingFile.virtualFile to it.textOffset }.toSet())
+            assertTrue("The action must request LSP implementations", requests.isNotEmpty())
+            for (request in requests) {
+                assertEquals(requireNotNull(source).url, request.textDocument.uri)
+                assertEquals(Position(0, "abstract class So".length), request.position)
             }
-            assertEmpty(requests)
-            val targets = requireNotNull(invoke(searchScope = scope))
-            // A result mismatch is meaningful only after the real endpoint received the source/caret query.
-            assertEquals(1, requests.size)
-            assertEquals(requireNotNull(source).url, requests.single().textDocument.uri)
-            assertEquals(Position(0, "abstract class So".length), requests.single().position)
-            assertEmpty("Public LSP search must not fall back to legacy hierarchy", hierarchy)
+            assertEmpty("The LSP action must not fall back to legacy hierarchy", hierarchy)
             assertFalse(FileEditorManager.getInstance(project).isFileOpen(target))
             assertFalse(FileEditorManager.getInstance(project).isFileOpen(outside))
-            val expected = listOf(target to "// target\nclass ".length) +
-                if (restricted) emptyList() else listOf(outside to "// outside\nclass ".length)
-            val targetOrder = compareBy<Pair<VirtualFile, Int>>({ it.first.url }, { it.second })
-            assertEquals("Public DefinitionsScopedSearch must respect its explicit scope",
-                         expected.sortedWith(targetOrder),
-                         targets.map { it.containingFile.virtualFile to it.textOffset }.sortedWith(targetOrder))
-        }
-
-        fun checkLocalScopedTargets() {
-            val targetPsi = requireNotNull(PsiManager.getInstance(project).findFile(target))
-            val declaration = requireNotNull(PsiTreeUtil.getParentOfType(
-                targetPsi.findElementAt(16), DartClass::class.java))
-            val scope = LocalSearchScope(declaration)
-            assertTrue(scope.containsRange(targetPsi, TextRange.from(16, 0)))
-            assertFalse(scope.containsRange(targetPsi, TextRange.from(34, 0)))
-            result = Either.forLeft(listOf(
-                Location(target.url, Range(Position(1, 6), Position(1, 14))),
-                Location(target.url, Range(Position(2, 6), Position(2, 11)))
-            ))
-            assertEmpty(requests)
-            val targets = requireNotNull(invoke(searchScope = scope))
-            assertEquals(1, requests.size)
-            assertEquals(requireNotNull(source).url, requests.single().textDocument.uri)
-            assertEquals(Position(0, "abstract class So".length), requests.single().position)
-            assertEmpty("Public LSP search must not fall back to legacy hierarchy", hierarchy)
-            assertFalse(FileEditorManager.getInstance(project).isFileOpen(target))
-            assertEquals(listOf(target to 16), targets.map { it.containingFile.virtualFile to it.textOffset })
         }
 
         fun navigate(text: String) {
