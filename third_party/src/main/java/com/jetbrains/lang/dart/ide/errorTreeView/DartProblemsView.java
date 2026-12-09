@@ -19,7 +19,6 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.openapi.wm.ToolWindow;
-import com.intellij.openapi.wm.ToolWindowId;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.psi.search.SearchScope;
 import com.intellij.ui.content.Content;
@@ -31,7 +30,6 @@ import com.intellij.util.concurrency.ThreadingAssertions;
 import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerMessages;
-import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import icons.DartIcons;
 import org.dartlang.analysis.server.protocol.AnalysisError;
 import org.jetbrains.annotations.NonNls;
@@ -179,15 +177,6 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
     return toolWindow;
   }
 
-  private void activateProblemsToolWindow() {
-    ToolWindow toolWindow = DartAnalysisServerService.isLspPublishDiagnosticsEnabled(myProject)
-                            ? ToolWindowManager.getInstance(myProject).getToolWindow(ToolWindowId.PROBLEMS_VIEW)
-                            : getDartAnalysisToolWindow();
-    if (toolWindow != null) {
-      toolWindow.activate(null);
-    }
-  }
-
   private @Nullable DartProblemsViewPanel getProblemsViewPanel() {
     ToolWindow toolWindow = getDartAnalysisToolWindow();
     Content content = toolWindow != null ? toolWindow.getContentManager().getContent(0) : null;
@@ -277,13 +266,16 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
       .createNotification(title, sanitizedContent, notificationType);
 
     if (addOpenAnalysisAction) {
-      String actionText = DartAnalysisServerService.isLspPublishDiagnosticsEnabled(myProject)
-                          ? DartBundle.message("notification.open.problems.action.text")
-                          : DartBundle.message("notification.open.dart.analysis.action.text");
-      notification.addAction(NotificationAction.createSimple(actionText, () -> {
-        notification.expire();
-        activateProblemsToolWindow();
-      }));
+      notification.addAction(NotificationAction.createSimple(
+        DartBundle.message("notification.open.dart.analysis.action.text"),
+        () -> {
+          notification.expire();
+          ToolWindow toolWindow = getDartAnalysisToolWindow();
+          if (toolWindow != null) {
+            toolWindow.activate(null);
+          }
+        }
+      ));
     }
 
     if (!terse) {
