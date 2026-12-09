@@ -19,7 +19,10 @@
   ]]></description>
   <vendor url="https://google.com">Google</vendor>
   <category>Languages</category>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.modules.lang</depends>
   <depends>com.intellij.modules.xml</depends>
+  <depends>com.intellij.modules.xdebugger</depends>
   <depends optional="true" config-file="dart-yaml.xml">org.jetbrains.plugins.yaml</depends>
   <depends optional="true" config-file="dart-copyright.xml">com.intellij.copyright</depends>
   <include href="/dart-lsp-impl.xml"/>
@@ -33,7 +36,6 @@
 
   <extensions defaultExtensionNs="com.intellij">
     <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
-    <moveFileHandler implementation="com.jetbrains.lang.dart.ide.refactoring.moveFile.DartServerMoveDartFileHandler"/>
     <fileType name="Dart" extensions="dart" language="Dart" implementationClass="com.jetbrains.lang.dart.DartFileType" fieldName="INSTANCE"/>
     <lang.syntaxHighlighter language="Dart" implementationClass="com.jetbrains.lang.dart.highlight.DartSyntaxHighlighter"/>
     <highlightErrorFilter implementation="com.jetbrains.lang.dart.highlight.DartHighlightingErrorFilter"/>
@@ -222,6 +224,7 @@
     <gotoClassContributor implementation="com.jetbrains.lang.dart.ide.DartClassContributor"/>
     <gotoSymbolContributor implementation="com.jetbrains.lang.dart.ide.DartSymbolContributor"/>
 
+    <completion.contributor language="Dart" implementationClass="com.jetbrains.lang.dart.ide.completion.DartPsiCompletionContributor" order="first"/>
     <completion.contributor language="Dart" implementationClass="com.jetbrains.lang.dart.ide.completion.DartServerCompletionContributor"/>
     <gotoDeclarationHandler implementation="com.jetbrains.lang.dart.ide.completion.DartGotoDeclarationHandler"/>
     <lookup.charFilter implementation="com.jetbrains.lang.dart.ide.completion.DartCharFilter"/>
@@ -297,6 +300,8 @@
 
     <notificationGroup id="Dart Support" displayType="BALLOON"
                        bundle="messages.DartBundle" key="notification.group.dart.support"/>
+    <notificationGroup id="Dart SDK Update" displayType="STICKY_BALLOON"
+                       bundle="messages.DartBundle" key="notification.group.dart.sdk.update"/>
     <notificationGroup id="Dart Analysis" displayType="TOOL_WINDOW" toolWindowId="Dart Analysis" isLogByDefault="false"
                        bundle="messages.DartBundle" key="notification.group.dart.analysis"/>
     <notificationGroup id="Dart Webdev" displayType="TOOL_WINDOW" toolWindowId="Dart Webdev" isLogByDefault="false"

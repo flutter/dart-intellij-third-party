@@ -55,6 +55,7 @@ import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.FileOperationFilter
 import org.eclipse.lsp4j.FileOperationOptions
 import org.eclipse.lsp4j.FileOperationPattern
+import org.eclipse.lsp4j.FileOperationPatternKind
 import org.eclipse.lsp4j.FileOperationsServerCapabilities
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.HoverParams
@@ -488,7 +489,18 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                     })
                 }
                 val fileOperationsCaps = FileOperationsServerCapabilities().apply {
-                    willRename = FileOperationOptions(listOf(FileOperationFilter(FileOperationPattern("**/*"))))
+                    willRename = FileOperationOptions(
+                        listOf(
+                            FileOperationFilter(
+                                FileOperationPattern("**/*.dart").apply { matches = FileOperationPatternKind.File },
+                                "file"
+                            ),
+                            FileOperationFilter(
+                                FileOperationPattern("**/*").apply { matches = FileOperationPatternKind.Folder },
+                                "file"
+                            )
+                        )
+                    )
                 }
                 workspace = WorkspaceServerCapabilities().apply {
                     fileOperations = fileOperationsCaps
@@ -646,6 +658,10 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                 throw if (e is RuntimeException) e else RuntimeException(e)
             }
         }
+    }
+
+    override fun reanalyze(): CompletableFuture<Any> {
+        return forwardRequest("dart/reanalyze", null, Any::class.java)
     }
 
     // Note: We advertise codeActionLiteralSupport in server.setClientCapabilities (see DartAnalysisServerService.buildLspCapabilities)

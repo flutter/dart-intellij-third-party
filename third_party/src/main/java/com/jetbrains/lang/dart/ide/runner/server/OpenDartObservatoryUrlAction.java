@@ -12,14 +12,20 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.text.StringUtil;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.ide.devtools.DartDevToolsService;
 import icons.DartIcons;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.List;
 
 public class OpenDartObservatoryUrlAction extends DumbAwareAction {
+  /** The analytics id. Run and debug consoles create their own instances, which aren't registered with the ActionManager. */
+  public static final String ID = "Dart.devtools.open";
+
   private @Nullable String myUrl;
   private final Computable<Boolean> myIsApplicable;
 
@@ -53,6 +59,9 @@ public class OpenDartObservatoryUrlAction extends DumbAwareAction {
     Project project = e.getProject();
     if (project == null || myUrl == null) return;
 
+    // The URL is never reported.
+    Analytics.report(AnalyticsData.forAction(ID, e));
+
     String urlToOpen;
     String devToolsHostAndPort = DartDevToolsService.getInstance(project).getDevToolsHostAndPort();
     if (devToolsHostAndPort != null) {
@@ -64,7 +73,13 @@ public class OpenDartObservatoryUrlAction extends DumbAwareAction {
       urlToOpen = myUrl;
     }
 
-    openUrlInChromeFamilyBrowser(urlToOpen);
+    openUrl(urlToOpen);
+  }
+
+  /** Overridden in tests, which must not open a browser. */
+  @VisibleForTesting
+  void openUrl(final @NotNull String url) {
+    openUrlInChromeFamilyBrowser(url);
   }
 
   /**
