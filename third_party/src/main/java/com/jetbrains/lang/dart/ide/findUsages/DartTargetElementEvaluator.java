@@ -23,7 +23,10 @@ import java.util.Collection;
 import java.util.Collections;
 
 /**
- * Evaluates target elements for Dart references.
+ * Evaluates target elements for Dart references in Find Usages and Go to Implementation.
+ *
+ * For Go to Implementation, resolved Dart references can be redirected to the platform's LSP target.
+ * Declarations without a resolved reference use the platform's normal target lookup.
  *
  * When LSP references are enabled, this evaluator suppresses PSI target candidates
  * so that IntelliJ's find usages action does not produce duplicate/ambiguous search targets
@@ -44,7 +47,7 @@ public class DartTargetElementEvaluator extends TargetElementEvaluatorEx2 {
                                                                  int offset,
                                                                  int flags,
                                                                  @Nullable PsiElement referencedElement) {
-    if (LspGotoImplementationTarget.isImplementationAction() &&
+    if (referencedElement != null && LspGotoImplementationTarget.isImplementationAction() &&
         DartConfigurable.isExperimentalLspFeaturesEnabled(file.getProject())) {
       // Rich Dart references resolve before the platform's POM lookup (IJPL-189562).
       // Reuse that lookup, including its capability/customizer checks; do not manufacture a Dart target.

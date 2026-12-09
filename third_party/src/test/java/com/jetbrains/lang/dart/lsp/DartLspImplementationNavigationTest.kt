@@ -141,6 +141,10 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
     fun testTypeDefinitionTargetLookupIsUnchanged() = withSession { it.preserveTargetLookup("GotoTypeDeclaration") }
     fun testSuperTargetLookupIsUnchanged() = withSession { it.preserveTargetLookup("GotoSuperMethod") }
 
+    fun testUnresolvedDeclarationLeavesTargetLookupToPlatform() = withSession {
+        it.checkUnresolvedDeclarationLookup()
+    }
+
     fun testMissingCapabilityDoesNotIntercept() = withSession(capability = null) { it.noInterception() }
     fun testDisabledCapabilityDoesNotIntercept() = withSession(capability = false) { it.noInterception() }
     fun testDisabledCustomizerPreservesLegacyAction() = withSession(enabled = false) { it.noInterception() }
@@ -297,6 +301,31 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
                 }
             }
             return targets
+        }
+
+        fun checkUnresolvedDeclarationLookup() {
+            openSource()
+            val file = myFixture.file
+            val editor = myFixture.editor
+            val offset = myFixture.caretOffset
+            assertNull(file.findReferenceAt(offset)?.resolve())
+            inActionContext(IdeActions.ACTION_GOTO_IMPLEMENTATION) {
+                val flags = TargetElementUtil.getInstance().allAccepted
+                assertNull("Leave declarations without a resolved reference to platform lookup",
+                           DartTargetElementEvaluator().adjustReferenceOrReferencedElement(file, editor, offset, flags, null))
+                assertEmpty(requests)
+                val data = requireNotNull(CodeInsightTestUtil.gotoImplementation(editor, file))
+                val destination = assertOneElement(data.targets.toList())
+                assertEquals(target, destination.containingFile.virtualFile)
+                assertEquals(16, destination.textOffset)
+            }
+            // CodeInsightTestUtil runs both the initial lookup and the background updater.
+            assertEquals(2, requests.size)
+            for (request in requests) {
+                assertEquals(requireNotNull(source).url, request.textDocument.uri)
+                assertEquals(Position(0, "abstract class So".length), request.position)
+            }
+            assertEmpty(hierarchy)
         }
 
         fun checkNonImplementationRouting(actionId: String?) {
