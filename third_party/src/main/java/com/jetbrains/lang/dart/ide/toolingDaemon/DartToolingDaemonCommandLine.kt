@@ -25,7 +25,10 @@ private val DTD_COMMAND_LINE_PATTERN =
   Regex(""".+\btooling-daemon --machine(?: --ping-interval=\d+)?""")
 
 internal fun createDtdCommandLine(sdk: DartSdk, pingInterval: Int = 15): GeneralCommandLine {
-  val commandLine = GeneralCommandLine().withWorkDirectory(sdk.homePath)
+  // No working directory: inherit the IDE's, as the analysis server does. Never the SDK directory, because on Windows a
+  // running process holds its working directory, so `flutter upgrade` couldn't replace bin/cache/dart-sdk while the
+  // IDE was open (https://github.com/flutter/flutter-intellij/issues/7668).
+  val commandLine = GeneralCommandLine()
   commandLine.exePath = FileUtil.toSystemDependentName(DartSdkUtil.getDartExePath(sdk))
   commandLine.charset = Charsets.UTF_8
   DTD_COMMAND_LINE_PARAMETERS.forEach(commandLine::addParameter)
