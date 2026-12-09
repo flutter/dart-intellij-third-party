@@ -1752,8 +1752,21 @@ def apply_implementation_navigation_backport(base_dir):
             raise RuntimeError(f"IJPL-189562: expected exactly one anchor in {relative}")
         write_if_changed(relative, content.replace(anchor, replacement))
 
-    write_if_changed(source + "api/customization/LspGoToImplementationCustomizer.kt", IMPLEMENTATION_CUSTOMIZER)
-    write_if_changed(source + "impl/features/navigation/LspGotoImplementation.kt", GOTO_IMPLEMENTATION)
+    backport_files = (
+        (source + "api/customization/LspGoToImplementationCustomizer.kt", IMPLEMENTATION_CUSTOMIZER, LEGACY_IMPLEMENTATION_CUSTOMIZER),
+        (source + "impl/features/navigation/LspGotoImplementation.kt", GOTO_IMPLEMENTATION, None),
+    )
+    # Check both files before writing either so an upstream collision cannot partially apply step #18.
+    for relative, _, legacy_content in backport_files:
+        path = os.path.join(platform, relative)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                previous = f.read()
+            if IMPLEMENTATION_BACKPORT_MARKER not in previous.splitlines() and previous != legacy_content:
+                raise RuntimeError(f"IJPL-189562: {relative} already exists without the local backport marker. "
+                                   "Review step #18 before applying the backport; upstream may already provide this file.")
+    for relative, content, _ in backport_files:
+        write_if_changed(relative, content)
     insert_once(source + "api/customization/LspCustomization.kt", "open val goToImplementationCustomizer:",
                 "  open val goToTypeDefinitionCustomizer: LspGoToTypeDefinitionCustomizer = LspGoToTypeDefinitionSupport()\n",
                 "  open val goToTypeDefinitionCustomizer: LspGoToTypeDefinitionCustomizer = LspGoToTypeDefinitionSupport()\n" + IMPLEMENTATION_CUSTOMIZATION)
@@ -1780,7 +1793,8 @@ def apply_implementation_navigation_backport(base_dir):
 # and action-context lookup (IJPL-15727 / 34a36be9bd6f95e660ce3f48f6a23b77729720e3).
 # Local adaptations: isolated dartlsp namespace, LspServer naming/open-file manager,
 # descriptor.findFileByUri instead of dynamicFiles, existing synchronous coordinate/request helpers.
-IMPLEMENTATION_CUSTOMIZER = '''// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+IMPLEMENTATION_BACKPORT_MARKER = "// Backported from 67f5675eadc535e5a1e524db1a1715fe68db8b88 (IJPL-189562)."
+LEGACY_IMPLEMENTATION_CUSTOMIZER = '''// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.platform.dartlsp.api.customization
 
 sealed class LspGoToImplementationCustomizer
@@ -1789,6 +1803,8 @@ open class LspGoToImplementationSupport : LspGoToImplementationCustomizer()
 
 object LspGoToImplementationDisabled : LspGoToImplementationCustomizer()
 '''
+IMPLEMENTATION_CUSTOMIZER = LEGACY_IMPLEMENTATION_CUSTOMIZER.replace(
+    "\n\nsealed class", f"\n\n{IMPLEMENTATION_BACKPORT_MARKER}\nsealed class", 1)
 
 IMPLEMENTATION_CUSTOMIZATION = '''
   /**
