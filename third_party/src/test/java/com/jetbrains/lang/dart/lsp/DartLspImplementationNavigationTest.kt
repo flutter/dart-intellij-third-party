@@ -15,6 +15,7 @@ import com.google.dart.server.internal.remote.RequestSink
 import com.google.dart.server.internal.remote.ResponseStream
 import com.intellij.codeInsight.TargetElementUtil
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
@@ -259,7 +260,7 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
                 .add(CommonDataKeys.PROJECT, project)
                 .add(CommonDataKeys.EDITOR, myFixture.editor)
                 .add(CommonDataKeys.PSI_FILE, myFixture.file).build()
-            val event = AnActionEvent.createFromAnAction(action, null, "test", context)
+            val event = AnActionEvent.createEvent(action, context, null, "test", ActionUiKind.NONE, null)
             ActionUtil.performDumbAwareWithCallbacks(action, event) { body() }
         }
 
@@ -321,15 +322,8 @@ class DartLspImplementationNavigationTest : DartCodeInsightFixtureTestCase() {
 
         fun preserveTargetLookup(actionId: String) {
             myFixture.configureByText("source.dart", "abstract class So<caret>urce {}")
-            val action = ActionManager.getInstance().getAction(actionId)
-            assertNotNull(action)
-            val context = SimpleDataContext.builder()
-                .add(CommonDataKeys.PROJECT, project)
-                .add(CommonDataKeys.EDITOR, myFixture.editor)
-                .add(CommonDataKeys.PSI_FILE, myFixture.file).build()
-            val event = AnActionEvent.createFromAnAction(action, null, "test", context)
             var target: PsiElement? = null
-            ActionUtil.performDumbAwareWithCallbacks(action, event) {
+            inActionContext(actionId) {
                 target = TargetElementUtil.findTargetElement(myFixture.editor,
                     TargetElementUtil.getInstance().allAccepted)
             }

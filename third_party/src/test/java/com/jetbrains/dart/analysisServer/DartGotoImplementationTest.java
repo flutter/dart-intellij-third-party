@@ -35,6 +35,7 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.impl.NonBlockingReadActionImpl;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -507,7 +508,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             .add(CommonDataKeys.PROJECT, getProject())
             .add(CommonDataKeys.EDITOR, myFixture.getEditor())
             .add(CommonDataKeys.PSI_FILE, myFixture.getFile()).build();
-        final var event = AnActionEvent.createFromAnAction(action, null, "test", context);
+        final var event = AnActionEvent.createEvent(action, context, null, "test", ActionUiKind.NONE, null);
         final Ref<GotoTargetHandler.GotoData> result = Ref.create();
         ActionUtil.performDumbAwareWithCallbacks(action, event, () ->
             result.set(CodeInsightTestUtil.gotoImplementation(myFixture.getEditor(), myFixture.getFile())));
