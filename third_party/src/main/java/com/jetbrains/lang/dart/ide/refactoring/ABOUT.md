@@ -1,4 +1,4 @@
-<!--* freshness: { reviewed: '2026-11-23' } *-->
+<!--* freshness: { reviewed: '2026-12-09' } *-->
 
 # refactoring
 
@@ -8,7 +8,8 @@ Rename, extract, inline, and move-file refactorings. By default symbol
 refactorings are driven by the legacy analysis server (DAS) refactoring
 protocol. When LSP code actions are enabled, Extract Method, Extract Local
 Variable, and Inline instead run as LSP `textDocument/codeAction` refactorings
-(no options dialog). File and directory renames and moves use the platform LSP
+(with a modal `DartInteractiveFormDialog` when `command/resolve` returns
+`formFields`). File and directory renames and moves use the platform LSP
 `LspWillRenameFilesHandler` (`workspace/willRenameFiles`, backported from
 `IJPL-249183`) for all users whenever the Dart LSP server is running.
 

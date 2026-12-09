@@ -26,6 +26,9 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
 - `DartInteractiveFormDialog`: modal Swing `DialogWrapper` rendering `FormField` controls with
   client-side and multi-turn server-side `command/resolve` validation, structural rebuilds, and
   `Disposable` cleanup for file pickers.
+- `DartLspCommandsSupport`: `LspCommandsSupport` implementation that defers under write locks,
+  resolves commands via `command/resolve`, notifies on null responses, opens
+  `DartInteractiveFormDialog` when `formFields` are returned, and dispatches `workspace/executeCommand`.
 - `DartLspDiagnosticConverter`: converts LSP diagnostics into legacy `AnalysisError`s for the
   Dart Analysis tool window and Project View.
 - `DartLspClosingLabelsService` (with `DartPublishClosingLabelsParams`, `DartLspClosingLabel`):
