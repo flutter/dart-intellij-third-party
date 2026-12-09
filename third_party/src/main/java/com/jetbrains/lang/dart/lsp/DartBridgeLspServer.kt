@@ -467,6 +467,13 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
             }
             return CompletableFuture.failedFuture(shuttingDownException())
         }
+        if (project.getService(DartBridgeLspServerManager::class.java).consumeReanalyzeOnNextClientInitialize()) {
+            // The bridge was restarted because the experimental LSP setting was toggled. Diagnostics published while it
+            // was down were lost, so ask DAS to re-analyze and re-send them to this newly connected client without
+            // scheduling a deferred nonModal clearAllErrors() that would wipe freshly published diagnostics.
+            logger.info("Re-analyzing after experimental LSP setting change")
+            das.requestReanalysisWithoutDeferredClear()
+        }
         val legendFuture = das.semanticTokensLegendFuture
         val legendCompletableFuture = when {
             !isLspHighlightingEnabled() -> CompletableFuture.completedFuture(null)
