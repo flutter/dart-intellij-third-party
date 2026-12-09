@@ -15,9 +15,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.sdk.DartSdk
 import org.eclipse.lsp4j.Location
-import org.eclipse.lsp4j.RenameFilesParams
 import org.eclipse.lsp4j.TextDocumentPositionParams
-import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageClient
@@ -86,7 +84,6 @@ object DartLspService {
             (it as DartLanguageServer).diagnosticServer()
         }.thenApply { it?.port }
     }
-
     @JvmStatic
     fun connectToDtd(project: Project, uri: String): CompletableFuture<Any?> {
         return CompletableFuture.supplyAsync({
@@ -136,13 +133,6 @@ object DartLspService {
 
     private fun evictConnectedDtdUri(server: LspServer, uri: String) {
         connectedDtdUriByServer.remove(server, uri)
-    }
-
-    @JvmStatic
-    fun willRenameFiles(project: Project, params: RenameFilesParams): CompletableFuture<WorkspaceEdit?> {
-        return sendRequestAsync(project) {
-            it.workspaceService.willRenameFiles(params)
-        }
     }
 
     @JvmStatic
