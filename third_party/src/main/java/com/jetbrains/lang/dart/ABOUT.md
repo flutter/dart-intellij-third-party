@@ -27,9 +27,8 @@ project-open startup activity, and the VFS/WorkspaceModel listeners that keep th
   `reportWhenUsable(data)` reports any other event at that moment too (or at once, if Dart
   support is already usable): the project wizard uses it, because a project it has just
   created can't deliver events yet. Neither reports before the project is open
-  (`Project.isInitialized`). If the analytics configuration is still resolving after the
-  bounded wait, the settings event is dropped, as before, but `reportWhenUsable` events look
-  again a few times and then stay queued for the next `reportIfNeeded()` call.
+  (`Project.isInitialized`). If analytics are off, or the analytics configuration is still
+  resolving after the bounded wait, both are dropped.
 - `DartFileListener`: `AsyncFileListener` that schedules "Dart Packages" library updates.
 - `DartWorkspaceModelChangeListener`: `WorkspaceModelChangeListener` that shares
   "Dart Packages" library upkeep with `DartFileListener`.

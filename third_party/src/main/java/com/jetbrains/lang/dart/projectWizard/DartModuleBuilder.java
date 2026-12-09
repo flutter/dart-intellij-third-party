@@ -111,8 +111,10 @@ public final class DartModuleBuilder extends ModuleBuilder {
 
     final Project project = modifiableRootModel.getProject();
     if (wizardData.myTemplate != null) {
+      // The module is read here: the modifiable model isn't passed to the pooled thread.
+      final Module module = modifiableRootModel.getModule();
       ApplicationManager.getApplication().executeOnPooledThread(
-        () -> generateProjectContent(modifiableRootModel, baseDir, wizardData, wizardData.myTemplate, project));
+        () -> generateProjectContent(module, baseDir, wizardData, wizardData.myTemplate));
     }
     else {
       reportProjectCreated(project, null, true);
@@ -123,13 +125,12 @@ public final class DartModuleBuilder extends ModuleBuilder {
    * Generates the template's content in the new project or module, and reports the project wizard analytics event for it.
    * Called on a pooled thread.
    */
-  static void generateProjectContent(final @NotNull ModifiableRootModel modifiableRootModel,
+  static void generateProjectContent(final @NotNull Module module,
                                      final @NotNull VirtualFile baseDir,
                                      final @NotNull DartProjectWizardData wizardData,
-                                     final @NotNull DartProjectTemplate template,
-                                     final @NotNull Project project) {
+                                     final @NotNull DartProjectTemplate template) {
+    final Project project = module.getProject();
     try {
-      final Module module = modifiableRootModel.getModule();
       final String dartSdkPath = wizardData.dartSdkPath;
       final Collection<VirtualFile> generatedFiles;
       try {
@@ -153,7 +154,7 @@ public final class DartModuleBuilder extends ModuleBuilder {
       });
 
       if (!generatedFiles.isEmpty()) {
-        scheduleFilesOpeningAndPubGet(modifiableRootModel.getModule(), generatedFiles);
+        scheduleFilesOpeningAndPubGet(module, generatedFiles);
       }
     }
     catch (IOException ignore) {/*unlucky*/}

@@ -75,10 +75,9 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   - A new project isn't open yet when it's created, so the event goes through
     `DartSettingsAnalyticsService.reportWhenUsable`: it's reported once the project is open and
     Dart support is usable in it, at the moments the settings event is. If the analytics
-    configuration is still resolving then (possible for the first Dart project of an IDE
-    session), the event looks again three more times, ten seconds apart, and after that waits
-    for the next of those moments, such as the end of a `pub get`. (A project created without
-    a template, or whose content failed, runs no `pub get`: hence the retries.)
+    configuration is still resolving after the bounded wait (possible for the first Dart
+    project of an IDE session), the event is dropped, as the settings event is: the project's
+    DTD has then started suppressed (see Side Effects), so it would drop the event anyway.
   - Counting: count events, not clients. To count created projects, or to compare with the
     Flutter plugin's `flutter_create` (which reports successes only), filter on
     `outcome=success`. The `project_wizard` type and some `template` values (`package`, `other`)
@@ -87,9 +86,9 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   - The counts are a lower bound. Missing are users with telemetry off; every creation in an IDE
     session in which the analytics notice still had to be shown (analytics stay off for that
     session, so a new user's first projects aren't counted); projects whose SDK is older than
-    3.4, which can't run the DTD; creations made while the analytics configuration had failed
-    to resolve (it's retried a minute later, but the event isn't); and projects closed before
-    the event could be sent.
+    3.4, which can't run the DTD; creations made while the analytics configuration was still
+    resolving after the bounded wait, or had failed to resolve (it's retried a minute later,
+    but the event isn't); and projects closed before the event could be sent.
 - Events are delivered with `DartToolingDaemonService.sendRequest("UnifiedAnalytics.send")`.
   If the socket closes mid-send, the `WebSocketException` is caught and the event is dropped
   (never an IDE error).

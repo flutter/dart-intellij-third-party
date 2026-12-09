@@ -85,12 +85,14 @@ class DartProjectWizardAnalyticsTest : BasePlatformTestCase() {
 
   fun testATemplateCannotReportFreeText() {
     // None of the plugin's templates does this, and no other plugin's can; the wizard checks the value anyway.
-    val template = object : DartProjectTemplate("A name", "A description") {
+    val template: DartProjectTemplate = object : DartProjectTemplate("A name", "A description") {
       override fun getAnalyticsId(): String = "My Secret Project"
 
       override fun generateProject(sdkRoot: String, module: Module, baseDir: VirtualFile): Collection<VirtualFile> =
         emptyList()
     }
+    // The override applies: "other" below isn't just the default.
+    assertEquals("My Secret Project", template.analyticsId)
 
     generateContent(template)
 
@@ -124,10 +126,7 @@ class DartProjectWizardAnalyticsTest : BasePlatformTestCase() {
 
   /** Runs the wizard's content generation with [template], on this thread (the wizard runs it on a pooled one). */
   private fun generateContent(template: DartProjectTemplate) {
-    withRootModel {
-      val wizardData = DartProjectWizardData("", template)
-      DartModuleBuilder.generateProjectContent(it, newProjectDir(), wizardData, template, project)
-    }
+    DartModuleBuilder.generateProjectContent(module, newProjectDir(), DartProjectWizardData("", template), template)
   }
 
   private fun withRootModel(action: (ModifiableRootModel) -> Unit) {

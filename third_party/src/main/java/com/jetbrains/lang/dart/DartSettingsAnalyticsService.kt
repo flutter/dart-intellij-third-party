@@ -21,7 +21,6 @@ import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -55,48 +54,31 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
   @Volatile
   private var pendingEvents = ConcurrentLinkedQueue<AnalyticsData>()
 
-  /** Replaces the report of the settings event in [reportIfNeeded] for tests. */
+  /** Replaces the config wait and the report of the settings event in [reportIfNeeded] for tests. */
   @TestOnly
   @Volatile
   internal var reportForTests: ((SettingsReportInfo) -> Unit)? = null
 
-  /** Replaces the report of a [reportWhenUsable] event for tests. */
+  /** Replaces the config wait and the report of a [reportWhenUsable] event for tests. */
   @TestOnly
   @Volatile
   internal var reportEventForTests: ((AnalyticsData) -> Unit)? = null
 
-  /**
-   * Replaces the wait for the analytics configuration, and its result, when either test hook above is set. Called once
-   * per attempt.
-   */
+  /** Whether analytics count as enabled after the config wait, when either test hook above is set. */
   @TestOnly
   @Volatile
-  internal var configurationForTests: () -> AnalyticsState = { AnalyticsState.ENABLED }
-
-  /** How long a [reportWhenUsable] event waits before checking the analytics configuration again (shorter in tests). */
-  @Volatile
-  internal var unresolvedRetryDelayMs = UNRESOLVED_RETRY_DELAY_MS
-    @TestOnly set
-
-  /** Whether events can be sent, once the analytics configuration has had its (bounded) time to resolve. */
-  internal enum class AnalyticsState {
-    ENABLED,
-
-    /** The configuration resolved (or failed to), and analytics are off. */
-    SUPPRESSED,
-
-    /** The configuration is still resolving: analytics may yet turn out to be enabled. */
-    UNRESOLVED,
-  }
+  internal var analyticsEnabledForTests = true
 
   /**
    * Reports [data] once the project is open and Dart support is usable in it: right away if that's already so, and
    * otherwise at the next [reportIfNeeded] call that finds it so. For events about a project that can't deliver them
    * yet, such as one the new-project wizard has just created.
    *
-   * The event is reported at most once. It's dropped if analytics are off, and never reported if Dart support doesn't
-   * become usable while the project is open. If the analytics configuration is still resolving, the event keeps
-   * waiting (see [reportIfNeeded]). Safe to call from any thread.
+   * The event is reported at most once, and never if Dart support doesn't become usable while the project is open.
+   * Like the settings event, it's dropped if analytics are off or the analytics configuration hasn't resolved after
+   * the bounded wait. Keeping it for later wouldn't help then: the project's DTD, which delivers events, waits for
+   * the configuration with the same bound and otherwise starts with analytics suppressed for the session (see
+   * `DartToolingDaemonService.startServiceIfNeeded`). Safe to call from any thread.
    */
   fun reportWhenUsable(data: AnalyticsData): Job? {
     // As in reportIfNeeded: nothing is reported in tests without a hook, so don't keep the event either.
@@ -109,11 +91,6 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
    * Reports the settings event if Dart support is usable and it hasn't been reported in this session, and any
    * [reportWhenUsable] events that are waiting. Safe to call repeatedly, from any thread: it returns at once and
    * reports in the background.
-   *
-   * If the analytics configuration hasn't resolved after the bounded wait, the settings event is dropped (it has one
-   * attempt). Waiting events get [UNRESOLVED_RETRIES] more looks at the configuration, [UNRESOLVED_RETRY_DELAY_MS]
-   * apart, because no later call may come for them (a project created without a template runs no `pub get`); if it
-   * still hasn't resolved, they stay queued for a later call.
    */
   fun reportIfNeeded(): Job? {
     val claimed = claimed
@@ -121,52 +98,37 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
     if (project.isDisposed || (claimed.get() && pendingEvents.isEmpty())) return null
     val reportForTests = reportForTests
     val reportEventForTests = reportEventForTests
-    val configurationForTests = configurationForTests
+    val analyticsEnabledForTests = analyticsEnabledForTests
     val hasTestHook = reportForTests != null || reportEventForTests != null
     // Analytics are always suppressed in tests: don't fetch the config from the many tests that configure an SDK.
     if (!hasTestHook && ApplicationManager.getApplication().isUnitTestMode) return null
 
     return cs.launch {
       val info = readAction { settingsReportInfo() } ?: return@launch
-      val sdk = info.sdk
-      if (sdk == null && !hasTestHook) return@launch
       val reportSettings = claimed.compareAndSet(false, true)
       val events = generateSequence { pendingEvents.poll() }.toList()
       if (!reportSettings && events.isEmpty()) return@launch
 
-      suspend fun awaitState(): AnalyticsState {
-        if (hasTestHook || sdk == null) return configurationForTests()
-        val resolved = runInterruptible(Dispatchers.IO) {
-          Analytics.getConfiguration(sdk, project)
-          // getConfiguration swallows an interrupt, so check for cancellation before the next wait.
-          ensureActive()
-          // getConfiguration gives up after 700 ms; wait (bounded) for a slower resolution rather than drop the event.
-          Analytics.awaitConfigurationResolved(ANALYTICS_CONFIG_WAIT_MS)
-        }
+      if (hasTestHook) {
+        if (!analyticsEnabledForTests) return@launch
+        if (reportSettings) reportForTests?.invoke(info)
+        events.forEach { reportEventForTests?.invoke(it) }
+        return@launch
+      }
+      val sdk = info.sdk ?: return@launch
+      runInterruptible(Dispatchers.IO) {
+        Analytics.getConfiguration(sdk, project)
+        // getConfiguration swallows an interrupt, so check for cancellation before the next wait.
         ensureActive()
-        // The global state, not getConfiguration's result: a retry of a failed resolution replaces that object.
-        return analyticsState(suppressed = Analytics.suppressAnalytics, resolved = resolved)
+        // getConfiguration gives up after 700 ms; wait (bounded) for a slower resolution rather than drop the events.
+        Analytics.awaitConfigurationResolved(ANALYTICS_CONFIG_WAIT_MS)
       }
+      ensureActive()
+      // The global state, not getConfiguration's result: a retry of a failed resolution replaces that object.
+      if (project.isDisposed || Analytics.suppressAnalytics) return@launch
 
-      var state = awaitState()
-      if (project.isDisposed) return@launch
-      if (reportSettings && state == AnalyticsState.ENABLED) {
-        if (hasTestHook) reportForTests?.invoke(info) else Analytics.report(buildSettingsData(project, info))
-      }
-
-      var retries = 0
-      while (state == AnalyticsState.UNRESOLVED && events.isNotEmpty() && retries++ < UNRESOLVED_RETRIES) {
-        delay(unresolvedRetryDelayMs)
-        state = awaitState()
-        if (project.isDisposed) return@launch
-      }
-      when (state) {
-        AnalyticsState.ENABLED ->
-          if (hasTestHook) events.forEach { reportEventForTests?.invoke(it) } else events.forEach(Analytics::report)
-        AnalyticsState.SUPPRESSED -> Unit
-        // Still resolving: keep the events for a later call.
-        AnalyticsState.UNRESOLVED -> pendingEvents.addAll(events)
-      }
+      if (reportSettings) Analytics.report(buildSettingsData(project, info))
+      events.forEach(Analytics::report)
     }
   }
 
@@ -188,33 +150,14 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
   internal fun resetForTests() {
     reportForTests = null
     reportEventForTests = null
-    configurationForTests = { AnalyticsState.ENABLED }
-    unresolvedRetryDelayMs = UNRESOLVED_RETRY_DELAY_MS
+    analyticsEnabledForTests = true
     pendingEvents = ConcurrentLinkedQueue()
     claimed = AtomicBoolean()
   }
 
   companion object {
-    /**
-     * How long the report waits for the analytics config to resolve. If it takes longer, the settings event is dropped,
-     * and [reportWhenUsable] events try again (see [UNRESOLVED_RETRIES]).
-     */
+    /** How long the report waits for the analytics config to resolve; if it takes longer, the events are dropped. */
     private const val ANALYTICS_CONFIG_WAIT_MS = 3_000L
-
-    /** How many more times, and how far apart, a [reportWhenUsable] event looks at a configuration still resolving. */
-    internal const val UNRESOLVED_RETRIES = 3
-    private const val UNRESOLVED_RETRY_DELAY_MS = 10_000L
-
-    /**
-     * What the analytics configuration allows after a bounded wait for it: [suppressed] is the global flag (the
-     * provisional `true` until the configuration resolves), and [resolved] is whether it resolved, or failed to, in
-     * time.
-     */
-    internal fun analyticsState(suppressed: Boolean, resolved: Boolean): AnalyticsState = when {
-      !suppressed -> AnalyticsState.ENABLED
-      resolved -> AnalyticsState.SUPPRESSED
-      else -> AnalyticsState.UNRESOLVED
-    }
 
     @JvmStatic
     fun getInstance(project: Project): DartSettingsAnalyticsService = project.service()
