@@ -42,6 +42,12 @@ interface DartLanguageServer : Lsp4jServer {
      */
     @JsonRequest("dart/connectToDtd")
     fun connectToDtd(params: ConnectToDtdParams): CompletableFuture<Any>
+	
+	/**
+     * Forces re-reading of all potentially changed files, clearing of caches, and re-analysis of everything.
+     */
+    @JsonRequest("dart/reanalyze")
+    fun reanalyze(): CompletableFuture<Any>
 }
 
 /**
@@ -74,18 +80,9 @@ object DartLspService {
 
     @JvmStatic
     fun getDiagnosticServerPort(project: Project): CompletableFuture<Int?> {
-        return CompletableFuture.supplyAsync({
-            if (project.isDisposed) return@supplyAsync null
-            val server = LspServerManager.getInstance(project)
-                .getServersForProvider(DartLspServerSupportProvider::class.java)
-                .firstOrNull() ?: return@supplyAsync null
-            var port: Int? = null
-            ProgressManager.getInstance().executeNonCancelableSection {
-                val result = server.sendRequestSync { (it as DartLanguageServer).diagnosticServer() }
-                port = result?.port
-            }
-            port
-        }, AppExecutorUtil.getAppExecutorService())
+        return sendRequestAsync(project) {
+            (it as DartLanguageServer).diagnosticServer()
+        }.thenApply { it?.port }
     }
     @JvmStatic
     fun connectToDtd(project: Project, uri: String): CompletableFuture<Any?> {
@@ -136,5 +133,29 @@ object DartLspService {
 
     private fun evictConnectedDtdUri(server: LspServer, uri: String) {
         connectedDtdUriByServer.remove(server, uri)
+    }
+
+    @JvmStatic
+    fun reanalyze(project: Project): CompletableFuture<Boolean> {
+        return sendRequestAsync(project) {
+            (it as DartLanguageServer).reanalyze().thenApply { true }
+        }.thenApply { it == true }
+    }
+
+    private fun <T> sendRequestAsync(
+        project: Project,
+        request: (Lsp4jServer) -> CompletableFuture<T>,
+    ) : CompletableFuture<T?> {
+        return CompletableFuture.supplyAsync ({
+            if (project.isDisposed) return@supplyAsync null
+            val server = LspServerManager.getInstance(project)
+                .getServersForProvider(DartLspServerSupportProvider::class.java)
+                .firstOrNull() ?: return@supplyAsync null
+            var result: T? = null
+            ProgressManager.getInstance().executeNonCancelableSection {
+                result = server.sendRequestSync(lsp4jSender = request)
+            }
+            result
+        }, AppExecutorUtil.getAppExecutorService())
     }
 }

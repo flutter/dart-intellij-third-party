@@ -43,6 +43,7 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.content.ContentManager
 import com.intellij.ui.content.MessageView
 import com.jetbrains.lang.dart.DartBundle
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService
 import com.jetbrains.lang.dart.analytics.Analytics
 import com.jetbrains.lang.dart.analytics.AnalyticsData
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
@@ -50,6 +51,7 @@ import com.jetbrains.lang.dart.excludeBuildAndToolCacheFolders
 import com.jetbrains.lang.dart.flutter.FlutterUtil
 import com.jetbrains.lang.dart.ide.runner.DartConsoleFilter
 import com.jetbrains.lang.dart.ide.runner.DartRelativePathsConsoleFilter
+import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import com.jetbrains.lang.dart.sdk.DartSdk
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
@@ -177,12 +179,18 @@ abstract class DartPubActionBase : AnAction(), DumbAware {
       e.presentation.isEnabled = !isInProgress && myProcessHandler != null && myProcessHandler!!.isProcessTerminated
     }
 
-    override fun actionPerformed(e: AnActionEvent) =
+    override fun actionPerformed(e: AnActionEvent) {
+      // Not registered with the ActionManager, so report with an explicit id. The rerun command isn't reported.
+      Analytics.report(AnalyticsData.forAction(RERUN_ACTION_ID, e.place, info.module.project))
       doPerformPubAction(info.module, info.pubspecYamlFile, info.command, info.actionTitle)
+    }
   }
 
   companion object {
     const val PUB_ENV_VAR_NAME: String = "PUB_ENVIRONMENT"
+
+    /** The analytics id of the pub console's "Rerun Pub Command" button. */
+    const val RERUN_ACTION_ID: String = "Dart.pub.rerun"
 
     private const val GROUP_DISPLAY_ID: @NonNls String = "Dart Pub Tool"
     private val PUB_TOOL_WINDOW_CONTENT_INFO_KEY = Key.create<PubToolWindowContentInfo>("PUB_TOOL_WINDOW_CONTENT_INFO_KEY")
@@ -250,6 +258,9 @@ abstract class DartPubActionBase : AnAction(), DumbAware {
 
                   if (DartSdkLibUtil.isDartSdkEnabled(module)) {
                     DartAnalysisServerService.getInstance(module.project).serverReadyForRequest()
+                    // A project just created with the wizard skips the DTD start on open if its SDK isn't visible yet.
+                    DartToolingDaemonService.getInstance(module.project).startServiceIfNeeded()
+                    DartSettingsAnalyticsService.getInstance(module.project).reportIfNeeded()
                   }
                 }
               }

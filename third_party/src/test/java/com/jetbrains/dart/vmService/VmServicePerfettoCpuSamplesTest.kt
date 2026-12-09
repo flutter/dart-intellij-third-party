@@ -23,7 +23,6 @@ import java.util.concurrent.atomic.AtomicReference
 class VmServicePerfettoCpuSamplesTest : VmServiceIntegrationTestBase() {
 
   private companion object {
-    const val RESPONSE_TIMEOUT_SECONDS = 5
     const val WORKLOAD_TIMEOUT_SECONDS = 10
   }
 

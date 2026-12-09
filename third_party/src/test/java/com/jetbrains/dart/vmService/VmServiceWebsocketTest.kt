@@ -17,10 +17,6 @@ import java.util.concurrent.atomic.AtomicReference
 
 class VmServiceWebsocketTest : VmServiceIntegrationTestBase() {
 
-  private companion object {
-    const val RESPONSE_TIMEOUT_SECONDS = 5
-  }
-
   fun testVmServiceExchangesMessagesOverWebSocket() {
     val service = connectToVmService()
 
