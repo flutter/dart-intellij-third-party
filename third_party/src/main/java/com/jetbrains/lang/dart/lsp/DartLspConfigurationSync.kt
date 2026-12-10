@@ -32,8 +32,8 @@ private const val DID_CHANGE_CONFIGURATION = "workspace/didChangeConfiguration"
  * for changes before each hint request cycle. When the section changes, `workspace/didChangeConfiguration`
  * asks the server to pull it again. The bridge only sends that notification on supported SDKs.
  *
- * After sending a reply, the bridge records the exact section it sent and rechecks the line length
- * so an Apply during the initial pull is not lost. Only changes to `inlayHints` refresh the hints.
+ * The descriptor records its configuration snapshot. Rechecks at snapshot recording and bridge
+ * publication catch a margin change missed during startup. Only changes to `inlayHints` refresh the hints.
  */
 @Service(Service.Level.PROJECT)
 class DartLspConfigurationSync(private val project: Project) {
@@ -56,7 +56,8 @@ class DartLspConfigurationSync(private val project: Project) {
      * been notified and has not read them again yet.
      */
     fun pushConfigurationIfChanged() {
-        val bridgeServer = project.serviceIfCreated<DartBridgeLspServerManager>()?.bridgeServer
+        val bridgeManager = project.serviceIfCreated<DartBridgeLspServerManager>()
+        val bridgeServer = bridgeManager?.bridgeServer
         if (bridgeServer != null) {
             if (!DartAnalysisServerService.getInstance(project).isLspConfigurationNotificationSupported) return
             if (!state.beginPush(DartLspWorkspaceConfiguration.buildDartSection(project))) return
@@ -66,6 +67,10 @@ class DartLspConfigurationSync(private val project: Project) {
             if (!sent) state.pushFailed()
             return
         }
+
+        // The platform can already report Running while the bridge is still being published.
+        // Sending to its WorkspaceService would be ignored and leave the update marked pending.
+        if (bridgeManager != null && bridgeManager.port != -1) return
 
         val runningServers = project.serviceIfCreated<LspServerManager>()
             ?.getServersForProvider(DartLspServerSupportProvider::class.java)
@@ -85,8 +90,8 @@ class DartLspConfigurationSync(private val project: Project) {
     }
 
     /**
-     * Records the section sent to the server, refreshes hints if `inlayHints` changed, and checks
-     * whether the line length changed while the reply was in flight.
+     * Records the section built for a pull, refreshes hints if `inlayHints` changed, and checks
+     * whether the line length changed while building the snapshot.
      */
     fun configurationSentToServer(section: JsonObject) {
         if (state.configurationSentToServer(section)) refreshInlayHints()
@@ -151,7 +156,7 @@ internal class DartLspConfigurationPushState {
 
     private val lock = Any()
 
-    /** The section the server read last, or `null` while it has not read the settings at all. */
+    /** The snapshot for the last pull, or `null` before any pull. */
     private var lastSentSection: JsonObject? = null
 
     /** The section a notification is on its way for, or `null` while none is outstanding. */

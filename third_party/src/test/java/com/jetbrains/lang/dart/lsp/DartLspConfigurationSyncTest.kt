@@ -38,6 +38,7 @@ import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.lang.reflect.Proxy
+import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -59,7 +60,6 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
     private val state = DartLspConfigurationPushState()
     private val capturedNotifications = CopyOnWriteArrayList<JsonObject>()
     private val capturedResponses = CopyOnWriteArrayList<JsonObject>()
-    private var notificationsAtFirstReply: Int? = null
     private lateinit var capturedListener: ResponseListener
     private lateinit var bridgeServer: DartBridgeLspServer
     private lateinit var stubServer: RemoteAnalysisServerImpl
@@ -84,7 +84,6 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
             }
 
             override fun sendResponseToServer(response: JsonObject) {
-                if (capturedResponses.isEmpty()) notificationsAtFirstReply = capturedNotifications.size
                 capturedResponses.add(response)
             }
 
@@ -165,19 +164,21 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
      */
     private fun connectBridgeToTheManager(bridge: DartBridgeLspServer?) {
         val manager = project.service<DartBridgeLspServerManager>()
-        val connection = bridge?.let {
-            val connectionClass = Class.forName("${DartBridgeLspServerManager::class.java.name}\$ActiveConnection")
-            val constructor = connectionClass.getDeclaredConstructor(
-                DartBridgeLspServerManager::class.java,
-                Socket::class.java,
-                DartBridgeLspServer::class.java,
-                Future::class.java,
-            ).apply { isAccessible = true }
-            constructor.newInstance(manager, Socket(), it, CompletableFuture.completedFuture(null))
-        }
+        val connection = bridge?.let { newConnection(manager, Socket(), it) }
         DartBridgeLspServerManager::class.java.getDeclaredField("activeConnection")
             .apply { isAccessible = true }
             .set(manager, connection)
+    }
+
+    private fun newConnection(manager: DartBridgeLspServerManager, socket: Socket, bridge: DartBridgeLspServer): Any {
+        val connectionClass = Class.forName("${DartBridgeLspServerManager::class.java.name}\$ActiveConnection")
+        val constructor = connectionClass.getDeclaredConstructor(
+            DartBridgeLspServerManager::class.java,
+            Socket::class.java,
+            DartBridgeLspServer::class.java,
+            Future::class.java,
+        ).apply { isAccessible = true }
+        return constructor.newInstance(manager, socket, bridge, CompletableFuture.completedFuture(null))
     }
 
     private fun currentSection() = DartLspWorkspaceConfiguration.buildDartSection(project)
@@ -188,28 +189,36 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
     private fun readDartConfiguration(descriptor: DartLspServerDescriptor): JsonObject =
         descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { section = "dart" }) as JsonObject
 
-    private fun connectConfigurationClient(afterFirstSnapshot: () -> Unit = {}) {
-        val descriptor = DartLspServerDescriptor.forBridge(project)
+    private fun connectConfigurationClient(replyGate: CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)) {
+        val descriptor = DartLspServerDescriptor(project)
         val clientType = LanguageClient::class.java
         val client = Proxy.newProxyInstance(clientType.classLoader, arrayOf(clientType)) { _, method, _ ->
             check(method.name == "configuration")
             val snapshot = readDartConfiguration(descriptor)
-            if (capturedResponses.isEmpty()) afterFirstSnapshot()
-            CompletableFuture.completedFuture(listOf(snapshot))
+            replyGate.thenApply { listOf(snapshot) }
         } as LanguageClient
         bridgeServer.connect(client)
     }
 
-    private fun pullDartConfiguration(): JsonObject {
+    private fun requestDartConfiguration() {
         val nextReply = capturedResponses.size
         capturedListener.onResponse(
             """{"id":"das_${nextReply + 3}","method":"lsp.handle","params":{"lspMessage":{
               "id":${nextReply + 7},"jsonrpc":"2.0","method":"workspace/configuration",
               "params":{"items":[{"section":"dart"}]}}}}""",
         )
-        assertEquals("one reply per configuration request", nextReply + 1, capturedResponses.size)
-        return capturedResponses[nextReply].getAsJsonObject("result").getAsJsonObject("lspResponse")
+    }
+
+    private fun dartConfigurationReply(index: Int): JsonObject {
+        assertEquals("one reply per configuration request", index + 1, capturedResponses.size)
+        return capturedResponses[index].getAsJsonObject("result").getAsJsonObject("lspResponse")
             .getAsJsonArray("result").single().asJsonObject
+    }
+
+    private fun pullDartConfiguration(): JsonObject {
+        val nextReply = capturedResponses.size
+        requestDartConfiguration()
+        return dartConfigurationReply(nextReply)
     }
 
     private fun applyCodeStyle() {
@@ -278,12 +287,13 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
             }
         } as LspServerManager
         lateinit var sync: DartLspConfigurationSync
+        var bridgeManager: DartBridgeLspServerManager? = null
         val owner = project
-        val noBridgeProject = Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) {
+        val transportProject = Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) {
             _, method, args ->
             when {
                 method.name in setOf("getService", "getServiceIfCreated") -> when (args.single()) {
-                    DartBridgeLspServerManager::class.java -> null
+                    DartBridgeLspServerManager::class.java -> bridgeManager
                     LspServerManager::class.java -> manager
                     DartLspConfigurationSync::class.java -> sync
                     else -> method.invoke(owner, *args)
@@ -292,19 +302,31 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
                 else -> method.invoke(owner, *args)
             }
         } as Project
-        sync = DartLspConfigurationSync(noBridgeProject)
+        sync = DartLspConfigurationSync(transportProject)
         sync.refreshInlayHints = { refreshes++ }
 
         settings.RIGHT_MARGIN = 100
         sync.pushConfigurationIfChanged()
         assertTrue("No notification before the first pull", notifications.isEmpty())
-        val descriptor = DartLspServerDescriptor(noBridgeProject)
+        val descriptor = DartLspServerDescriptor(transportProject)
         val initial = readDartConfiguration(descriptor)
         assertEquals(100, initial.get("lineLength").asInt)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertTrue("No notification while the margin is unchanged", notifications.isEmpty())
 
         settings.RIGHT_MARGIN = 120
+        val listeningManager = project.service<DartBridgeLspServerManager>()
+        connectBridgeToTheManager(null)
+        assertTrue(listeningManager.bindAndListenForConnections())
+        try {
+            bridgeManager = listeningManager
+            sync.pushConfigurationIfChanged()
+            assertTrue("A Running platform client is not a fallback for an unpublished bridge", notifications.isEmpty())
+        } finally {
+            listeningManager.stopBridgeServer()
+            bridgeManager = null
+        }
+
         sync.scheduleLineLengthReconciliation()
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertEquals("The descriptor pull established the baseline", 1, notifications.size)
@@ -363,56 +385,71 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
         assertEquals(0, refreshes)
     }
 
-    fun testStartupReplyIsWrittenBeforeMarginReplay() = assertStartupMarginReplay(80)
+    fun testStartupMarginConvergesWhenApplyCanNotify() = assertStartupMarginConverges(80)
 
-    fun testStartupReplyWithUnsetMarginIsWrittenBeforeMarginReplay() = assertStartupMarginReplay(null)
+    fun testStartupMarginConvergesFromAnOmittedMargin() = assertStartupMarginConverges(null)
 
-    fun testStartupPullBeforeBridgePublicationWritesReplyBeforeApplyNotification() = withDartMargin { settings ->
+    fun testStartupMarginConvergesWhenApplyCannotFindTheBridge() = withDartMargin { settings ->
         val manager = project.service<DartBridgeLspServerManager>()
         connectBridgeToTheManager(null)
-        // Model connect -> startListening -> activeConnection publication explicitly. The bridge
-        // can call its client, but the descriptor cannot find it in the manager during the pull.
-        connectConfigurationClient {
+        assertTrue(manager.bindAndListenForConnections())
+        try {
+            val gate = CompletableFuture<Unit>()
+            connectConfigurationClient(gate)
+            requestDartConfiguration()
+            assertTrue("The descriptor's snapshot is still pending", capturedResponses.isEmpty())
             assertNull(manager.bridgeServer)
-            assertTrue("The startup reply is still unwritten", capturedResponses.isEmpty())
-            connectBridgeToTheManager(bridgeServer)
-            assertSame(bridgeServer, manager.bridgeServer)
+
             settings.RIGHT_MARGIN = 120
             applyCodeStyle()
-        }
+            assertTrue("Apply found no endpoint to notify", capturedNotifications.isEmpty())
 
-        val initial = pullDartConfiguration()
-        assertEquals(80, initial.get("lineLength").asInt)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertEquals(
-            "DAS must get the startup reply (80) before the only change notification for Apply (120)",
-            0 to 1,
-            notificationsAtFirstReply to capturedNotifications.size,
-        )
-        assertConfigurationNotifications()
-        assertEquals(120, pullDartConfiguration().get("lineLength").asInt)
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertConfigurationNotifications()
-        assertEquals(0, refreshes)
+            gate.complete(Unit)
+            val initial = dartConfigurationReply(0)
+            assertEquals(80, initial.get("lineLength").asInt)
+            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+            assertTrue("Releasing the reply did not make an endpoint available", capturedNotifications.isEmpty())
+
+            // Run the same guarded publication used after startListening, without racing a socket
+            // thread against the descriptor, Apply, or the queued reconciliation.
+            val boundSocket = DartBridgeLspServerManager::class.java.getDeclaredField("serverSocket")
+                .apply { isAccessible = true }.get(manager) as ServerSocket
+            Socket().use { socket ->
+                val connection = newConnection(manager, socket, bridgeServer)
+                val publish = DartBridgeLspServerManager::class.java
+                    .getDeclaredMethod("publishConnection", ServerSocket::class.java, connection.javaClass)
+                    .apply { isAccessible = true }
+                assertEquals(true, publish.invoke(manager, boundSocket, connection))
+                assertSame(bridgeServer, manager.bridgeServer)
+                assertMarginConverged(initial)
+            }
+        } finally {
+            manager.stopBridgeServer()
+        }
     }
 
-    private fun assertStartupMarginReplay(initialMargin: Int?) = withDartMargin { settings ->
+    private fun assertStartupMarginConverges(initialMargin: Int?) = withDartMargin { settings ->
         settings.RIGHT_MARGIN = initialMargin ?: -1
-        connectConfigurationClient {
-            settings.RIGHT_MARGIN = 120
-            applyCodeStyle()
-            assertTrue("The startup reply is still unwritten", capturedResponses.isEmpty())
-            assertTrue("The replay must not overtake the reply", capturedNotifications.isEmpty())
-        }
+        val gate = CompletableFuture<Unit>()
+        connectConfigurationClient(gate)
+        requestDartConfiguration()
 
-        val initial = pullDartConfiguration()
+        settings.RIGHT_MARGIN = 120
+        applyCodeStyle()
+        gate.complete(Unit)
+
+        val initial = dartConfigurationReply(0)
         if (initialMargin == null) assertFalse(initial.has("lineLength"))
         else assertEquals(initialMargin, initial.get("lineLength").asInt)
-        assertEquals("No replay before the reply is written", 0, notificationsAtFirstReply)
+        assertMarginConverged(initial)
+    }
+
+    private fun assertMarginConverged(initial: JsonObject) {
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertConfigurationNotifications()
-
-        assertEquals(120, pullDartConfiguration().get("lineLength").asInt)
+        val updated = pullDartConfiguration()
+        assertEquals(120, updated.get("lineLength").asInt)
+        assertEquals(initial.get("inlayHints"), updated.get("inlayHints"))
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertConfigurationNotifications()
         assertEquals(0, refreshes)

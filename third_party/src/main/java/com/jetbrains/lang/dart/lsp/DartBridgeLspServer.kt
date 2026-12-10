@@ -337,8 +337,6 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         }
     }
 
-    private val configurationReplyLock = Any()
-
     private fun handleWorkspaceConfiguration(client: LanguageClient?, dasRequestId: String?, msgObj: JsonObject) {
         val paramsObj = msgObj.get("params")?.takeIf { it.isJsonObject }?.asJsonObject
         val rawItemsCount = paramsObj?.get("items")?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
@@ -390,21 +388,10 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                         add(LSP_RESPONSE_KEY, lspResponse)
                     })
                 }
-                // Record configuration in the same order as replies are sent. In particular,
-                // a replay of an Apply during startup must not overtake the startup response.
-                synchronized(configurationReplyLock) {
-                    try {
-                        das.sendResponse(legacyResponse)
-                    } catch (e: Exception) {
-                        logger.error("Failed to send workspace/configuration response to DAS", e)
-                        return@whenComplete
-                    }
-                    if (project.isDisposed || client == null || this.client !== client) return@whenComplete
-                    val dartIndex = items?.indexOfFirst { it.section == DartLspWorkspaceConfiguration.SECTION } ?: -1
-                    if (dartIndex in 0 until itemCount && resultArray[dartIndex].isJsonObject) {
-                        val section = resultArray[dartIndex].asJsonObject
-                        DartLspConfigurationSync.getInstance(project).configurationSentToServer(section)
-                    }
+                try {
+                    das.sendResponse(legacyResponse)
+                } catch (e: Exception) {
+                    logger.error("Failed to send workspace/configuration response to DAS", e)
                 }
             }
         }

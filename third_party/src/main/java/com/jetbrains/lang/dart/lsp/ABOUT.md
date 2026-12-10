@@ -49,5 +49,6 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   the last reply. Code style listeners check on Apply; hint settings are checked before each hint
   request because those settings publish no change event. The bridge sends this notification only
   on Dart SDK `3.14.0-258.0.dev` and later.
-- The bridge records the section after sending the reply, then rechecks the margin so an Apply
-  during the initial pull is not lost. Only a change to `inlayHints` refreshes the hint cache.
+- The descriptor records the section it builds for a pull. Margin drift is checked when the snapshot
+  is recorded and when the bridge connection becomes available, so an Apply during startup is not
+  lost. Only a change to `inlayHints` refreshes the hint cache.

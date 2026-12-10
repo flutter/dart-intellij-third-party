@@ -73,7 +73,7 @@ class DartBridgeLspServerManager(private val project: Project) : Disposable {
         }
         // Manually trigger the JetBrains LSP client to connect to our bridge.
         // This replaces the automatic file-opened trigger.
-        LspServerManager.getInstance(project).ensureServerStarted<DartLspServerSupportProvider>(DartLspServerDescriptor.forBridge(project))
+        LspServerManager.getInstance(project).ensureServerStarted<DartLspServerSupportProvider>(DartLspServerDescriptor(project))
         logger.info("Triggered LSP client start via ensureServerStarted")
     }
 
@@ -179,15 +179,7 @@ class DartBridgeLspServerManager(private val project: Project) : Disposable {
             val launcher = createBridgeLauncher(bridge, socket)
             bridge.connect(launcher.remoteProxy)
             val newConnection = ActiveConnection(socket, bridge, launcher.startListening())
-            val installed = synchronized(stateLock) {
-                if (!currentServerSocket.isClosed && serverSocket === currentServerSocket) {
-                    activeConnection = newConnection
-                    true
-                } else {
-                    false
-                }
-            }
-            if (!installed) {
+            if (!publishConnection(currentServerSocket, newConnection)) {
                 newConnection.close()
             }
         } catch (e: Exception) {
@@ -195,6 +187,16 @@ class DartBridgeLspServerManager(private val project: Project) : Disposable {
             server?.stop()
             socket.closeQuietly()
         }
+    }
+
+    private fun publishConnection(currentServerSocket: ServerSocket, connection: ActiveConnection): Boolean {
+        synchronized(stateLock) {
+            if (currentServerSocket.isClosed || serverSocket !== currentServerSocket) return false
+            activeConnection = connection
+        }
+        // The descriptor can answer a pull before the listening connection is visible to Apply.
+        project.serviceIfCreated<DartLspConfigurationSync>()?.scheduleLineLengthReconciliation()
+        return true
     }
 
     private fun createBridgeLauncher(server: DartBridgeLspServer, socket: Socket): Launcher<DartLanguageClient> =

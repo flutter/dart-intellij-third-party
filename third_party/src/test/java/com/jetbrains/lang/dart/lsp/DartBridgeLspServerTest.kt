@@ -3394,7 +3394,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testDescriptorGetWorkspaceConfiguration() {
-        val descriptor = DartLspServerDescriptor.forBridge(project)
+        val descriptor = DartLspServerDescriptor(project)
 
         val dartItem = ConfigurationItem().apply { section = "dart" }
         val dartConfig = descriptor.getWorkspaceConfiguration(dartItem) as? JsonObject
