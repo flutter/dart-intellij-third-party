@@ -42,8 +42,9 @@ if [ ! -d "../dart-sdk" ]; then
     unzip -q "$ARCHIVE" -d ../
   elif [ "$OS" = "windows" ]; then
     # Git Bash has no unzip on newer GitHub Windows runner images. Windows' own tar (bsdtar) reads zip archives; the
-    # tar on Git Bash's PATH (GNU tar) doesn't, so name Windows' one by its full path.
-    "$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/tar.exe" -xf "$ARCHIVE" -C ../
+    # tar on Git Bash's PATH (GNU tar) doesn't, so name Windows' one by its full path. (Git Bash may see the variable
+    # under either spelling.)
+    "$(cygpath -u "${SystemRoot:-${SYSTEMROOT:-C:\\Windows}}")/System32/tar.exe" -xf "$ARCHIVE" -C ../
   else
     echo "unzip is needed to extract the Dart SDK, and wasn't found."
     exit 1
