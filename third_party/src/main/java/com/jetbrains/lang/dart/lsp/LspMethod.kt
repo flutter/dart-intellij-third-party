@@ -33,7 +33,9 @@ enum class LspMethod(
     DOCUMENT_SYMBOL("textDocument/documentSymbol", isExperimental = true, presentableName = "document symbols"),
     SIGNATURE_HELP("textDocument/signatureHelp", isExperimental = true, presentableName = "signature help"),
     // Not gated by the experimental LSP flag because it is an internal server lifecycle command.
-    REANALYZE("dart/reanalyze", isExperimental = false);
+    REANALYZE("dart/reanalyze", isExperimental = false),
+    // Not gated by the experimental LSP flag because there is no workspace/willRenameFiles equivalent in legacy mode.
+    WILL_RENAME_FILES("workspace/willRenameFiles", isExperimental = false);
 
     companion object {
         fun fromMethod(method: String): LspMethod? = entries.find { it.method == method }

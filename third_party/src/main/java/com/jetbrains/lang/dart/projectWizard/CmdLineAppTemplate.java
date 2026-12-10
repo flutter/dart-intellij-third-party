@@ -15,8 +15,16 @@ import java.util.Arrays;
 import java.util.Collection;
 
 class CmdLineAppTemplate extends DartProjectTemplate {
+  /** This template's value in the project wizard analytics event. */
+  static final String ANALYTICS_ID = "builtin_cmdline";
+
   CmdLineAppTemplate() {
     super(DartBundle.message("dart.commandline.app.title"), "");
+  }
+
+  @Override
+  @NotNull String getAnalyticsId() {
+    return ANALYTICS_ID;
   }
 
   @Override
