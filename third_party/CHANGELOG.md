@@ -7,6 +7,7 @@
 - Migrating server lifecycle actions (`Restart Dart Analysis Server`, `Reanalyze Dart Sources`, and cache invalidation) to LSP (`dart/reanalyze` requires Dart SDK 3.14.0-252.0.dev or newer) (#830)
 
 ### Removed
+- Dead `DartCopyPasteProcessor` (`analysis.getImportedElements` / `edit.importElements`), the non-functional "Update imports on paste" Auto Import setting (disabled in the Dart SDK since 2017), and legacy `completion.existingImports` handling (#PR_NUMBER)
 
 ### Fixed
 - Preserving closing delimiters (`)`, `]`, `}`, quotes) when accepting LSP code completion with `Tab` (#874)
