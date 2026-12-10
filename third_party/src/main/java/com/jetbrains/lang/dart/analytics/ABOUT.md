@@ -89,6 +89,36 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     3.4, which can't run the DTD; creations made while the analytics configuration was still
     resolving after the bounded wait, or had failed to resolve (it's retried a minute later,
     but the event isn't); and projects closed before the event could be sent.
+- Clicks on the links of the notifications about the Dart SDK and Dart support report action
+  events whose `place` names the notification and whose `id` says what was clicked. The links
+  aren't registered actions, so the ids are the plugin's own (`AnalyticsConstants`):
+  `Dart.sdk.download` ("Download Dart SDK"), `Dart.settings.open` ("Open Dart settings") and
+  `Dart.support.enable` ("Enable Dart support"). Never the notification's text, an SDK version
+  or a URL.
+  - Places: `DartNoSdkNotification` and `DartOldSdkNotification` (the editor banner shown when
+    there is no Dart SDK, or it is older than the analysis server supports: download, settings),
+    `DartSupportNotification` (the banner shown when Dart support isn't enabled for the file's
+    module: enable, settings), `DartSupportEnabledNotification` (the balloon shown once "Enable
+    Dart support" has enabled it: settings) and `DartSdkUpdateNotification` (the "Dart SDK
+    update available" balloon: download, settings).
+  - These notifications are shown when Dart support isn't usable, or may not be, so the clicks
+    go through `DartSettingsAnalyticsService.reportClickWhenUsable`: a click is reported once
+    Dart support is usable in the project (an SDK of 3.4 or newer, with Dart enabled in a
+    module), which is at once if it already is.
+  - The counts are a lower bound. A click is lost if Dart support doesn't become usable before
+    the project is closed, and for the reasons the project wizard event is (above): telemetry
+    off, an IDE session in which the analytics notice still had to be shown (which is when new
+    users see these banners), or an analytics configuration that is slow or fails to resolve.
+    So:
+    - `DartNoSdkNotification` and `DartOldSdkNotification` clicks come only from project
+      sessions in which a usable SDK was set up afterwards, by whatever route. They can't show
+      how often a click didn't help.
+    - `DartSdkUpdateNotification` clicks are missing for SDKs older than 3.4, unless the SDK
+      is replaced in the same session.
+    - A held click is sent when Dart support becomes usable, so its time is that moment's,
+      not the click's.
+  - Only clicks are reported, not that a notification was shown, so there are counts but no
+    click-through rate.
 - Events are delivered with `DartToolingDaemonService.sendRequest("UnifiedAnalytics.send")`.
   If the socket closes mid-send, the `WebSocketException` is caught and the event is dropped
   (never an IDE error).
