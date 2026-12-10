@@ -5,6 +5,17 @@
  */
 package com.jetbrains.lang.dart.lsp
 
+import com.google.gson.Gson
+import com.google.gson.JsonElement
+import com.google.gson.ToNumberPolicy
+import com.google.gson.TypeAdapter
+import com.google.gson.TypeAdapterFactory
+import com.google.gson.annotations.JsonAdapter
+import com.google.gson.annotations.SerializedName
+import com.google.gson.reflect.TypeToken
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.platform.dartlsp.api.Lsp4jServer
@@ -16,6 +27,7 @@ import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.sdk.DartSdk
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.TextDocumentPositionParams
+import org.eclipse.lsp4j.jsonrpc.json.adapters.JsonElementTypeAdapter
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageClient
@@ -48,6 +60,12 @@ interface DartLanguageServer : Lsp4jServer {
      */
     @JsonRequest("dart/reanalyze")
     fun reanalyze(): CompletableFuture<Any>
+
+    /**
+     * Resolves an interactive command by returning form fields requiring user input or updated command arguments.
+     */
+    @JsonRequest("command/resolve")
+    fun resolveCommand(params: InteractiveExecuteCommandParams): CompletableFuture<InteractiveExecuteCommandParams>
 }
 
 /**
@@ -65,6 +83,138 @@ data class DiagnosticServerResult(
 data class ConnectToDtdParams(
     val uri: String
 )
+
+/**
+ * Gson adapter for interactive form `LSPAny` values ([FormAnswer.value] and [FormField.defaultValue]).
+ *
+ * Preserves integer JSON numbers as [Long] rather than Gson's default [Double] so integers do not
+ * widen to `42.0` across the LSP4J TCP bridge hop, keeps primitive strings and booleans as native
+ * Kotlin values, maps JSON `null` to Kotlin `null`, and preserves structured objects/arrays as
+ * [JsonElement].
+ */
+internal class LspFormValueTypeAdapterFactory : TypeAdapterFactory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> create(gson: Gson, type: TypeToken<T>): TypeAdapter<T> {
+        val jsonElementAdapter = gson.getAdapter(JsonElement::class.java)
+        return object : TypeAdapter<Any?>() {
+            override fun read(reader: JsonReader): Any? = when (reader.peek()) {
+                JsonToken.NULL -> {
+                    reader.nextNull()
+                    null
+                }
+                JsonToken.BOOLEAN -> reader.nextBoolean()
+                JsonToken.STRING -> reader.nextString()
+                JsonToken.NUMBER -> ToNumberPolicy.LONG_OR_DOUBLE.readNumber(reader)
+                else -> jsonElementAdapter.read(reader)
+            }
+
+            override fun write(out: JsonWriter, value: Any?) {
+                when (value) {
+                    null -> out.nullValue()
+                    is JsonElement -> jsonElementAdapter.write(out, value)
+                    else -> gson.toJson(value, value.javaClass, out)
+                }
+            }
+        } as TypeAdapter<T>
+    }
+}
+
+/**
+ * Request and response payload for the Dart LSP `command/resolve` endpoint, extending standard
+ * `ExecuteCommandParams` with interactive form fields, user answers, and opaque server [data].
+ *
+ * Matches `InteractiveExecuteCommandParams` in the Dart SDK's `protocol_custom_generated.dart`.
+ */
+data class InteractiveExecuteCommandParams(
+    val command: String,
+    val arguments: List<Any?>? = null,
+    @JsonAdapter(JsonElementTypeAdapter.Factory::class)
+    val data: Any? = null,
+    val formAnswers: List<FormAnswer>? = null,
+    val formFields: List<FormField>? = null,
+)
+
+/**
+ * A single answer for a [FormField], linked by [id].
+ *
+ * Matches `FormAnswer` in the Dart SDK's `protocol_custom_generated.dart`, where [value] is a
+ * nullable `LSPAny`.
+ */
+data class FormAnswer(
+    val id: String,
+    @JsonAdapter(LspFormValueTypeAdapterFactory::class)
+    val value: Any? = null,
+)
+
+/**
+ * A single prompt and its validation state returned by `command/resolve`.
+ *
+ * Matches `FormField` in the Dart SDK's `protocol_custom_generated.dart`.
+ */
+data class FormField(
+    val id: String,
+    val description: String,
+    val type: FormFieldType,
+    val required: Boolean,
+    @SerializedName("default")
+    @JsonAdapter(LspFormValueTypeAdapterFactory::class)
+    val defaultValue: Any? = null,
+    val error: String? = null,
+)
+
+/**
+ * Type descriptor and client-side constraints for a [FormField].
+ *
+ * When [kind] is [KIND_FILE], [existence] is a bitmask of [FILE_EXISTENCE_NEW] and
+ * [FILE_EXISTENCE_EXISTING], and [type] is a bitmask of [FILE_TYPE_REGULAR] and
+ * [FILE_TYPE_DIRECTORY] (test with bitwise `and`, not `==`).
+ */
+data class FormFieldType(
+    val kind: String,
+    val validators: List<RegexValidator>? = null,
+    val existence: Int? = null,
+    val filters: List<String>? = null,
+    val type: Int? = null,
+) {
+    companion object {
+        const val KIND_STRING = "string"
+        const val KIND_FILE = "file"
+        const val KIND_BOOL = "bool"
+        const val KIND_NUMBER = "number"
+        @JvmField
+        val SUPPORTED_KINDS: List<String> = Collections.unmodifiableList(
+            listOf(KIND_STRING, KIND_FILE, KIND_BOOL, KIND_NUMBER)
+        )
+
+        const val FILE_EXISTENCE_NEW = 1
+        const val FILE_EXISTENCE_EXISTING = 2
+
+        const val FILE_TYPE_REGULAR = 1
+        const val FILE_TYPE_DIRECTORY = 2
+    }
+}
+
+/**
+ * A client-side field validator from [FormFieldType.validators].
+ *
+ * Per the Dart SDK protocol, clients must ignore unsupported validator kinds; callers should check
+ * `kind == KIND_REGEX && pattern != null` before evaluating [pattern] and [matchIsValid].
+ */
+data class RegexValidator(
+    val kind: String = KIND_REGEX,
+    val pattern: String? = null,
+    val matchIsValid: Boolean = false,
+    val message: String,
+    val severity: Int,
+) {
+    companion object {
+        const val KIND_REGEX = "regex"
+
+        const val SEVERITY_INFO = 1
+        const val SEVERITY_WARNING = 2
+        const val SEVERITY_ERROR = 3
+    }
+}
 
 object DartLspService {
     private val connectedDtdUriByServer: MutableMap<LspServer, String> =

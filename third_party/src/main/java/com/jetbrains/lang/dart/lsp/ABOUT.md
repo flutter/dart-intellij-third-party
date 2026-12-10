@@ -1,4 +1,4 @@
-<!--* freshness: { reviewed: '2026-11-20' } *-->
+<!--* freshness: { reviewed: '2026-12-09' } *-->
 # lsp
 
 ## Overview
@@ -16,9 +16,11 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   `DartLspCodeActionsSupport` (excludes `source` / `source.*` code actions from `Alt+Enter` intentions),
   `DartLspCompletionSupport`, `DartLspSemanticTokensSupport`, and `DartLsp4jClient`.
 - `DartLspServerSupportProvider`: provider registered in plugin.xml.
-- `DartLanguageServer`: custom protocol extensions (`dart/diagnosticServer`, `dart/connectToDtd`),
-  `DartLanguageClient` (`dart/textDocument/publishClosingLabels`), `DiagnosticServerResult`,
-  `ConnectToDtdParams`, and the `DartLspService` object.
+- `DartLanguageServer`: custom protocol extensions (`dart/diagnosticServer`, `dart/connectToDtd`,
+  `command/resolve`), `DartLanguageClient` (`dart/textDocument/publishClosingLabels`),
+  `DiagnosticServerResult`, `ConnectToDtdParams`, interactive form protocol models
+  (`InteractiveExecuteCommandParams`, `FormField`, `FormFieldType`, `RegexValidator`, `FormAnswer`),
+  and the `DartLspService` object.
 - `DartLspDiagnosticConverter`: converts LSP diagnostics into legacy `AnalysisError`s for the
   Dart Analysis tool window and Project View.
 - `DartLspClosingLabelsService` (with `DartPublishClosingLabelsParams`, `DartLspClosingLabel`):

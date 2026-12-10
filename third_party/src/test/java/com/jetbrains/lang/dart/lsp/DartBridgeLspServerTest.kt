@@ -130,6 +130,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -1522,6 +1523,8 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertFalse("DOCUMENT_HIGHLIGHT should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.DOCUMENT_HIGHLIGHT))
         assertFalse("REANALYZE should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.REANALYZE))
         assertEquals(LspMethod.REANALYZE, LspMethod.fromMethod("dart/reanalyze"))
+        assertFalse("COMMAND_RESOLVE should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.COMMAND_RESOLVE))
+        assertEquals(LspMethod.COMMAND_RESOLVE, LspMethod.fromMethod("command/resolve"))
     }
 
     fun testBuildLspCapabilitiesIncludesCompletion() {
@@ -3722,6 +3725,342 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             "Expected LspCallHierarchyProvider for Dart, got: $providerClassNames",
             providerClassNames.contains("com.intellij.platform.dartlsp.impl.features.hierarchy.call.LspCallHierarchyProvider")
         )
+    }
+
+    // The command/resolve tests below cover two distinct transport boundaries:
+    // 1. Direct bridge calls (bridgeServer.resolveCommand -> DAS lsp.handle) verify DAS's wire
+    //    schema (omitting null optional fields) and multi-turn state round-trips without socket overhead.
+    // 2. Loopback TCP Launcher calls (client.remoteProxy -> socket -> DartBridgeLspServer -> DAS)
+    //    exercise LSP4J's @JsonRequest routing and client/server Gson adapters — the exact layer
+    //    where Gson's default ObjectTypeAdapter would otherwise widen integer LSPAny values (42 -> 42.0)
+    //    and where JSON-RPC errors cross the socket as ResponseErrorException.
+
+    private fun respondToDasLspResult(requestId: String, resultJson: String) {
+        capturedListener.onResponse(
+            """{"id":"$requestId","result":{"lspResponse":{"jsonrpc":"2.0","id":"$requestId","result":$resultJson}}}"""
+        )
+    }
+
+    private fun respondToDasLspError(requestId: String, code: Int, message: String) {
+        capturedListener.onResponse(
+            """{"id":"$requestId","result":{"lspResponse":{"jsonrpc":"2.0","id":"$requestId","error":{"code":$code,"message":"$message"}}}}"""
+        )
+    }
+
+    private fun withLoopbackResolveClient(
+        block: (client: DartLanguageServer, nextDasRequest: () -> JsonObject) -> Unit,
+    ) {
+        val executor = Executors.newCachedThreadPool()
+        val bridge = DartBridgeLspServer(project)
+        val dasRequests = LinkedBlockingQueue<JsonObject>()
+        var primaryFailure: Throwable? = null
+        capturedRequests.clear()
+        requestObserver = { request ->
+            if (request.lspMethod() == LspMethod.COMMAND_RESOLVE.method) {
+                dasRequests.add(request)
+            }
+        }
+        try {
+            ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { listener ->
+                listener.soTimeout = 10000
+                Socket().use { clientSocket ->
+                    clientSocket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), listener.localPort), 5000)
+                    listener.accept().use { serverSocket ->
+                        val server = Launcher.Builder<DartLanguageClient>()
+                            .setLocalService(bridge)
+                            .setRemoteInterface(DartLanguageClient::class.java)
+                            .setExecutorService(executor)
+                            .setInput(serverSocket.getInputStream())
+                            .setOutput(serverSocket.getOutputStream())
+                            .create()
+                        val client = Launcher.Builder<DartLanguageServer>()
+                            .setLocalService(MockLanguageClient())
+                            .setRemoteInterface(DartLanguageServer::class.java)
+                            .setExecutorService(executor)
+                            .setInput(clientSocket.getInputStream())
+                            .setOutput(clientSocket.getOutputStream())
+                            .create()
+                        bridge.connect(server.remoteProxy)
+                        server.startListening()
+                        client.startListening()
+                        block(client.remoteProxy) { requireNotNull(dasRequests.poll(5, TimeUnit.SECONDS)) }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            primaryFailure = t
+            throw t
+        } finally {
+            requestObserver = null
+            bridge.stop()
+            executor.shutdownNow()
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                val cleanupError = AssertionError("Loopback launcher threads must terminate")
+                if (primaryFailure != null) primaryFailure.addSuppressed(cleanupError) else throw cleanupError
+            }
+        }
+    }
+
+    /**
+     * Direct bridge <-> DAS test (no TCP Launcher hop): verifies null optional fields are omitted
+     * for DAS's `allowsUndefined: true, allowsNull: false` schema, model deserialization of form
+     * fields / validators / file bitmasks, and integer preservation in `arguments`/`data` across turns.
+     */
+    fun testResolveCommandDirectBridgeOmitsNullsAndCarriesStateAcrossTurns() {
+        val initialParams = InteractiveExecuteCommandParams(
+            command = "refactor.perform",
+            arguments = listOf(mapOf("kind" to "extract_method", "file" to "/test/a.dart")),
+        )
+        val future1 = bridgeServer.resolveCommand(initialParams)
+
+        val req1 = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" })
+        val req1Id = req1.get("id").asString
+        val lspMsg1 = req1.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals("command/resolve", lspMsg1.get("method").asString)
+        val wireParams1 = lspMsg1.getAsJsonObject("params")
+        assertEquals("refactor.perform", wireParams1.get("command").asString)
+        assertFalse("formAnswers must be omitted when null", wireParams1.has("formAnswers"))
+        assertFalse("formFields must be omitted when null", wireParams1.has("formFields"))
+        assertFalse("data must be omitted when null", wireParams1.has("data"))
+
+        respondToDasLspResult(
+            req1Id,
+            """
+            {
+              "command": "refactor.perform",
+              "arguments": [{ "kind": "extract_method", "file": "/test/a.dart", "offset": 10 }],
+              "data": { "offset": 42 },
+              "formFields": [
+                {
+                  "id": "name",
+                  "description": "Method name",
+                  "required": true,
+                  "default": "newMethod",
+                  "type": {
+                    "kind": "string",
+                    "validators": [
+                      { "kind": "regex", "pattern": "^[a-zA-Z_${'$'}][a-zA-Z0-9_${'$'}]*${'$'}", "matchIsValid": true, "message": "Invalid identifier.", "severity": 3 },
+                      { "kind": "regex", "pattern": "^_*[a-z][a-zA-Z0-9_${'$'}]*${'$'}", "matchIsValid": true, "message": "Prefer lowercase.", "severity": 2 }
+                    ]
+                  }
+                },
+                {
+                  "id": "destination",
+                  "description": "Move to file",
+                  "required": true,
+                  "default": "file:///test/new_file.dart",
+                  "type": { "kind": "file", "existence": 3, "type": 1, "filters": ["dart"] }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+
+        val resolved1 = future1.get(5, TimeUnit.SECONDS)
+        assertEquals("refactor.perform", resolved1.command)
+        assertEquals(
+            listOf(
+                FormField(
+                    id = "name",
+                    description = "Method name",
+                    required = true,
+                    defaultValue = "newMethod",
+                    type = FormFieldType(
+                        kind = FormFieldType.KIND_STRING,
+                        validators = listOf(
+                            RegexValidator(RegexValidator.KIND_REGEX, "^[a-zA-Z_${'$'}][a-zA-Z0-9_${'$'}]*${'$'}", true, "Invalid identifier.", RegexValidator.SEVERITY_ERROR),
+                            RegexValidator(RegexValidator.KIND_REGEX, "^_*[a-z][a-zA-Z0-9_${'$'}]*${'$'}", true, "Prefer lowercase.", RegexValidator.SEVERITY_WARNING),
+                        ),
+                    ),
+                ),
+                FormField(
+                    id = "destination",
+                    description = "Move to file",
+                    required = true,
+                    defaultValue = "file:///test/new_file.dart",
+                    type = FormFieldType(
+                        kind = FormFieldType.KIND_FILE,
+                        existence = FormFieldType.FILE_EXISTENCE_NEW or FormFieldType.FILE_EXISTENCE_EXISTING,
+                        type = FormFieldType.FILE_TYPE_REGULAR,
+                        filters = listOf("dart"),
+                    ),
+                ),
+            ),
+            resolved1.formFields,
+        )
+        assertEquals(
+            listOf(FormFieldType.KIND_STRING, FormFieldType.KIND_FILE, FormFieldType.KIND_BOOL, FormFieldType.KIND_NUMBER),
+            FormFieldType.SUPPORTED_KINDS,
+        )
+        try {
+            @Suppress("UNCHECKED_CAST")
+            (FormFieldType.SUPPORTED_KINDS as MutableList<String>)[0] = "mutated"
+            fail("FormFieldType.SUPPORTED_KINDS must be unmodifiable across Java/Kotlin callers")
+        } catch (_: UnsupportedOperationException) {
+            // Expected
+        }
+
+        // Turn 2: submit formAnswers (omitting server-to-client formFields) and verify data/arguments integers survive.
+        capturedRequests.clear()
+        val submitParams = resolved1.copy(
+            formFields = null,
+            formAnswers = listOf(
+                FormAnswer("name", "extractedHelper"),
+                FormAnswer("destination", "file:///test/extracted.dart"),
+            ),
+        )
+        val future2 = bridgeServer.resolveCommand(submitParams)
+        val req2 = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" })
+        val wireParams2 = req2.getAsJsonObject("params").getAsJsonObject("lspMessage").getAsJsonObject("params")
+        assertFalse("Follow-up command/resolve request must omit formFields", wireParams2.has("formFields"))
+        assertEquals("42", wireParams2.getAsJsonObject("data").get("offset").toString())
+        assertEquals("10", wireParams2.getAsJsonArray("arguments")[0].asJsonObject.get("offset").toString())
+        val wireAnswers = wireParams2.getAsJsonArray("formAnswers")
+        assertEquals(2, wireAnswers.size())
+        assertEquals("extractedHelper", wireAnswers[0].asJsonObject.get("value").asString)
+
+        respondToDasLspResult(
+            req2.get("id").asString,
+            """{"command":"refactor.perform","arguments":[{"kind":"extract_method","options":{"name":"extractedHelper"}}]}""",
+        )
+        assertTrue("formFields should be null/empty when fully resolved", future2.get(5, TimeUnit.SECONDS).formFields.isNullOrEmpty())
+    }
+
+    /**
+     * 2-hop TCP Launcher test: direct `bridgeServer.resolveCommand` calls bypass LSP4J's Gson
+     * serialization on the client <-> bridge socket. Running over a real loopback `Launcher`
+     * verifies `@JsonRequest("command/resolve")` routing, proves `LspFormValueTypeAdapterFactory`
+     * preserves integer `LSPAny` values (`42` stays `42L` / JSON `42`, not `42.0`), and covers
+     * nullable `FormAnswer.value`, `FormField.error`, `@SerializedName("default")`, and unknown
+     * forward-compatible validator kinds.
+     */
+    fun testResolveCommandOverLoopbackLauncherPreservesFormValueTypes() {
+        withLoopbackResolveClient { client, nextDasRequest ->
+            // Outbound: Client -> TCP Launcher -> Bridge -> DAS
+            val sendParams = InteractiveExecuteCommandParams(
+                command = "refactor.perform",
+                arguments = listOf(mapOf("offset" to 10)),
+                formAnswers = listOf(
+                    FormAnswer("count", 42),
+                    FormAnswer("ratio", 3.5),
+                    FormAnswer("flag", true),
+                    FormAnswer("optional", null),
+                ),
+            )
+            val responseFuture = client.resolveCommand(sendParams)
+            val dasReq = nextDasRequest()
+            val wireParams = dasReq.getAsJsonObject("params")
+                .getAsJsonObject("lspMessage")
+                .getAsJsonObject("params")
+            assertEquals("10", wireParams.getAsJsonArray("arguments")[0].asJsonObject.get("offset").toString())
+            val wireAnswers = wireParams.getAsJsonArray("formAnswers")
+            assertEquals(4, wireAnswers.size())
+            assertEquals("42", wireAnswers[0].asJsonObject.get("value").toString())
+            assertEquals("3.5", wireAnswers[1].asJsonObject.get("value").toString())
+            assertEquals(true, wireAnswers[2].asJsonObject.get("value").asBoolean)
+            assertFalse("Null FormAnswer.value must be omitted", wireAnswers[3].asJsonObject.has("value"))
+
+            // Inbound: DAS -> Bridge -> TCP Launcher -> Client
+            respondToDasLspResult(
+                dasReq.get("id").asString,
+                """
+                {
+                  "command": "refactor.perform",
+                  "data": { "offset": 42 },
+                  "formAnswers": [
+                    { "id": "count", "value": 42 },
+                    { "id": "optional", "value": null }
+                  ],
+                  "formFields": [
+                    { "id": "count", "description": "Parameter count", "required": true, "default": 7, "error": "Must be positive", "type": { "kind": "number" } },
+                    { "id": "flag", "description": "Make async", "required": false, "default": true, "type": { "kind": "bool" } },
+                    { "id": "dir", "description": "Target directory", "required": false, "type": { "kind": "file", "existence": 2, "type": 2 } },
+                    {
+                      "id": "label",
+                      "description": "Label",
+                      "required": false,
+                      "type": {
+                        "kind": "string",
+                        "validators": [
+                          { "kind": "regex", "pattern": "^[a-z]+$", "matchIsValid": true, "message": "Lowercase preferred", "severity": 1 },
+                          { "kind": "future_custom", "message": "Unsupported future rule", "severity": 3 }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            )
+
+            val resolved = responseFuture.get(5, TimeUnit.SECONDS)
+            assertEquals("42", (resolved.data as? JsonObject)?.get("offset")?.toString())
+            assertEquals(listOf(FormAnswer("count", 42L), FormAnswer("optional", null)), resolved.formAnswers)
+            assertEquals(
+                listOf(
+                    FormField(
+                        id = "count",
+                        description = "Parameter count",
+                        type = FormFieldType(FormFieldType.KIND_NUMBER),
+                        required = true,
+                        defaultValue = 7L,
+                        error = "Must be positive",
+                    ),
+                    FormField(
+                        id = "flag",
+                        description = "Make async",
+                        type = FormFieldType(FormFieldType.KIND_BOOL),
+                        required = false,
+                        defaultValue = true,
+                    ),
+                    FormField(
+                        id = "dir",
+                        description = "Target directory",
+                        type = FormFieldType(
+                            kind = FormFieldType.KIND_FILE,
+                            existence = FormFieldType.FILE_EXISTENCE_EXISTING,
+                            type = FormFieldType.FILE_TYPE_DIRECTORY,
+                        ),
+                        required = false,
+                    ),
+                    FormField(
+                        id = "label",
+                        description = "Label",
+                        type = FormFieldType(
+                            kind = FormFieldType.KIND_STRING,
+                            validators = listOf(
+                                RegexValidator(RegexValidator.KIND_REGEX, "^[a-z]+$", true, "Lowercase preferred", RegexValidator.SEVERITY_INFO),
+                                RegexValidator("future_custom", null, false, "Unsupported future rule", RegexValidator.SEVERITY_ERROR),
+                            ),
+                        ),
+                        required = false,
+                    ),
+                ),
+                resolved.formFields,
+            )
+        }
+    }
+
+    /**
+     * 2-hop TCP Launcher error test: verifies JSON-RPC errors (e.g. `-32601 Method not found`
+     * on older Dart SDKs without `command/resolve`) propagate to callers as [ResponseErrorException].
+     */
+    fun testResolveCommandOverLoopbackLauncherPropagatesJsonRpcErrors() {
+        withLoopbackResolveClient { client, nextDasRequest ->
+            val errorFuture = client.resolveCommand(InteractiveExecuteCommandParams(command = "refactor.perform"))
+            val errReq = nextDasRequest()
+            respondToDasLspError(errReq.get("id").asString, -32601, "Method not found: command/resolve")
+
+            try {
+                errorFuture.get(5, TimeUnit.SECONDS)
+                fail("Expected ResponseErrorException for JSON-RPC error response")
+            } catch (e: ExecutionException) {
+                val rpcError = requireNotNull((e.cause as? ResponseErrorException)?.responseError) {
+                    "Expected ResponseErrorException, got ${e.cause}"
+                }
+                assertEquals(-32601, rpcError.code)
+                assertEquals("Method not found: command/resolve", rpcError.message)
+            }
+        }
     }
 
     private class MockLanguageClient : DartLanguageClient {
