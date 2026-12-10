@@ -18,7 +18,7 @@ debugging, and `webdev` web apps.
   attach to an already running VM.
 - `DartConsoleFolding`: folds the long command lines that `dart`/`pub run
   test` processes echo into a short summary.
-- `OpenDartObservatoryUrlAction`: opens the VM Service/Observatory URL.
+- `OpenDartObservatoryUrlAction`: the "Open Dart DevTools" button of run and debug consoles; opens the VM Service/Observatory URL (through DevTools when it's running) and reports an action analytics event with the explicit id `ID` (`Dart.devtools.open`), since its instances aren't registered. The URL is never reported. The console's VM Service hyperlink (`DartConsoleFilter`) opens the same URL without this action, so it isn't counted.
 - `ui/`: Swing editor forms (`.form` + Java) for the command-line,
   remote-debug, and webdev configurations.
 - `webdev/`: `DartWebdevConfiguration` / `...Type` / `...Producer` /

@@ -1,2 +1,5 @@
-# Suggested reviewers for contributions to this repository.
-* @helin24 @pq
+# Reviewers are assigned by .github/workflows/assign-reviewers.yaml, one per PR,
+# using the lanes in .github/assign-reviewers.yml. See .github/scripts/README.md.
+#
+# This file intentionally has no owner rules: any rule here would auto-request
+# those owners on every matching PR, on top of the workflow's pick.

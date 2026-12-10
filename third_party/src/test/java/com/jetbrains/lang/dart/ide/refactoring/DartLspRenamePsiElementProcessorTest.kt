@@ -5,166 +5,95 @@
  */
 package com.jetbrains.lang.dart.ide.refactoring
 
-import com.intellij.openapi.application.WriteAction
-import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.psi.search.searches.ReferencesSearch
+import com.intellij.refactoring.RefactoringSettings
 import com.intellij.testFramework.LightVirtualFile
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
-import com.jetbrains.lang.dart.psi.DartFile
+import com.jetbrains.lang.dart.psi.impl.DartFileReference
 import com.jetbrains.lang.dart.sdk.DartConfigurable
-import com.jetbrains.lang.dart.sdk.DartSdk
-import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
-import org.eclipse.lsp4j.Position
-import org.eclipse.lsp4j.Range
-import org.eclipse.lsp4j.TextDocumentEdit
-import org.eclipse.lsp4j.TextEdit
-import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
-import org.eclipse.lsp4j.WorkspaceEdit
-import org.eclipse.lsp4j.jsonrpc.messages.Either
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeoutException
 
 class DartLspRenamePsiElementProcessorTest : DartCodeInsightFixtureTestCase() {
 
-    fun testCanProcessElementGatedByExperimentalFlag() {
+    fun testCanProcessElementReturnsFalseWhenNoLspServerRunning() {
         val processor = DartLspRenamePsiElementProcessor()
         val file = myFixture.addFileToProject("lib/a.dart", "class A {}")
-        val dir = file.containingDirectory
-
-        // Disabled by default
-        assertFalse(DartConfigurable.isExperimentalLspFeaturesEnabled(project))
         assertFalse(processor.canProcessElement(file))
-        assertFalse(processor.canProcessElement(dir))
+    }
 
-        // Enable experimental LSP
-        DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
-        try {
-            assertTrue(processor.canProcessElement(file))
-            assertTrue(processor.canProcessElement(dir))
-        } finally {
-            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
-        }
+    fun testCanProcessElementDartFileWhenServerRunningDoesNotDependOnExperimentalFlag() {
+        val processor = DartLspRenamePsiElementProcessor { _, _ -> true }
+        val file = myFixture.addFileToProject("lib/a.dart", "class A {}")
+        val dir = checkNotNull(file.containingDirectory)
+
+        assertFalse(DartConfigurable.isExperimentalLspFeaturesEnabled(project))
+        assertTrue(processor.canProcessElement(file))
+        // Directories must not be claimed because DartFileReference never resolves to a directory;
+        // claiming directories would suppress non-Dart references (e.g., pubspec.yaml, HTML, Markdown).
+        assertFalse(processor.canProcessElement(dir))
     }
 
     fun testCanProcessElementNonDartFileReturnsFalse() {
-        val processor = DartLspRenamePsiElementProcessor()
+        val processor = DartLspRenamePsiElementProcessor { _, _ -> true }
         val textFile = myFixture.addFileToProject("lib/readme.txt", "hello")
-
-        DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
-        try {
-            assertFalse(processor.canProcessElement(textFile))
-        } finally {
-            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
-        }
+        assertFalse(processor.canProcessElement(textFile))
     }
 
     fun testCanProcessElementOutsideContentReturnsFalse() {
-        val processor = DartLspRenamePsiElementProcessor()
+        val processor = DartLspRenamePsiElementProcessor { _, _ -> true }
         val lightFile = LightVirtualFile("outside.dart", "class Outside {}")
         val psiLightFile = checkNotNull(psiManager.findFile(lightFile))
-
-        DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
-        try {
-            assertFalse(processor.canProcessElement(psiLightFile))
-        } finally {
-            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
-        }
+        assertFalse(processor.canProcessElement(psiLightFile))
     }
 
-    fun testCanProcessElementDirectoryInNonDartModuleReturnsFalse() {
-        val processor = DartLspRenamePsiElementProcessor()
-        val file = myFixture.addFileToProject("lib/c.dart", "class C {}")
-        val dir = file.containingDirectory
-
-        DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
-        try {
-            assertTrue(processor.canProcessElement(dir))
-            assertTrue(processor.canProcessElement(file))
-
-            WriteAction.run<Throwable> {
-                DartSdkLibUtil.disableDartSdk(listOf(module))
-            }
-            assertFalse(DartSdkLibUtil.isDartSdkEnabled(module))
-            assertNotNull(DartSdk.getDartSdk(project))
-
-            // Directory in a non-Dart module should return false to prevent hijacking directory renames
-            assertFalse(processor.canProcessElement(dir))
-            // Dart files within project content are still handled
-            assertTrue(processor.canProcessElement(file))
-        } finally {
-            WriteAction.run<Throwable> {
-                DartSdkLibUtil.enableDartSdk(module)
-            }
-            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
-        }
-    }
-
-    fun testApplyWorkspaceEdit() {
-        val mainFile = myFixture.addFileToProject(
-            "lib/main.dart",
-            """
-            import 'package:test_project/old_folder/foo.dart';
-
-            void main() {
-              print('hello');
-            }
-            """.trimIndent()
+    fun testFindReferencesFiltersOutDartFileReferenceButPreservesNonDartReferences() {
+        val targetFile = myFixture.addFileToProject("lib/b.dart", "class B {}")
+        val importerFile = myFixture.addFileToProject("lib/importer.dart", "import 'b.dart';\n")
+        val pubspecFile = myFixture.addFileToProject(
+            "pubspec.yaml",
+            "name: ThisProject\ndependencies:\n  other:\n    path: lib/b.dart\n"
         )
 
-        val mainVirtualFile = mainFile.virtualFile
-        val fileUri = mainVirtualFile.url
+        val allReferences = ReferencesSearch.search(targetFile, targetFile.useScope).findAll()
+        assertTrue(
+            "Expected DartFileReference in importer.dart",
+            allReferences.any { it is DartFileReference && it.element.containingFile == importerFile }
+        )
+        assertTrue(
+            "Expected non-Dart reference in pubspec.yaml",
+            allReferences.any { it !is DartFileReference && it.element.containingFile == pubspecFile }
+        )
 
-        val workspaceEdit = WorkspaceEdit(
-            listOf(
-                Either.forLeft(
-                    TextDocumentEdit(
-                        VersionedTextDocumentIdentifier(fileUri, null),
-                        listOf(
-                            TextEdit(
-                                Range(Position(0, 7), Position(0, 49)),
-                                "'package:test_project/new_folder/foo.dart'"
-                            )
-                        )
-                    )
-                )
+        val settings = RefactoringSettings.getInstance()
+        val prevSearchForRefs = settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE
+        try {
+            settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE = true
+            val processor = DartLspRenamePsiElementProcessor { _, _ -> true }
+            val filteredReferences = processor.findReferences(targetFile, targetFile.useScope, false)
+            assertTrue(
+                "DartFileReference must be filtered out to prevent duplicate/corrupted LSP edits",
+                filteredReferences.none { it is DartFileReference }
             )
-        )
-
-        DartLspRenamePsiElementProcessor.applyWorkspaceEdit(project, workspaceEdit)
-
-        val doc = checkNotNull(FileDocumentManager.getInstance().getDocument(mainVirtualFile))
-        assertEquals(
-            """
-            import 'package:test_project/new_folder/foo.dart';
-
-            void main() {
-              print('hello');
-            }
-            """.trimIndent(),
-            doc.text
-        )
+            assertTrue(
+                "Non-Dart references (e.g., pubspec.yaml path references) must be preserved",
+                filteredReferences.any { it.element.containingFile == pubspecFile }
+            )
+        } finally {
+            settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE = prevSearchForRefs
+        }
     }
 
-    fun testFindReferencesReturnsEmptyToPreventLegacyDoubleEdits() {
-        val processor = DartLspRenamePsiElementProcessor()
-        val file = myFixture.addFileToProject("lib/b.dart", "class B {}")
-        val references = processor.findReferences(file, file.resolveScope, true)
-        assertTrue("findReferences should return empty to prevent legacy PSI string double-edits", references.isEmpty())
-    }
+    fun testLocalRenameFallbackUpdatesDartImportWhenNoLspServerRunning() {
+        val targetFile = myFixture.addFileToProject("lib/foo.dart", "class Foo {}")
+        val importerFile = myFixture.addFileToProject("lib/importer.dart", "import 'foo.dart';\n")
 
-    fun testAwaitFutureCheckingCanceledSuccess() {
-        val future = CompletableFuture<String>()
-        future.complete("result")
-        val result = DartLspRenamePsiElementProcessor.awaitFutureCheckingCanceled(future, 1)
-        assertEquals("result", result)
-    }
-
-    fun testAwaitFutureCheckingCanceledTimeout() {
-        val future = CompletableFuture<String>()
+        val settings = RefactoringSettings.getInstance()
+        val prevSearchForRefs = settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE
         try {
-            DartLspRenamePsiElementProcessor.awaitFutureCheckingCanceled(future, 0)
-            fail("Expected TimeoutException")
-        } catch (_: TimeoutException) {
-            // Expected
+            settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE = true
+            myFixture.renameElement(targetFile, "bar.dart", false, false)
+            assertEquals("import 'bar.dart';\n", importerFile.text)
+        } finally {
+            settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE = prevSearchForRefs
         }
     }
 }

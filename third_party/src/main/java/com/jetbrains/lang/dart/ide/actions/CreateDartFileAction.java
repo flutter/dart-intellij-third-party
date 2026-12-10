@@ -3,20 +3,23 @@ package com.jetbrains.lang.dart.ide.actions;
 
 import com.intellij.ide.actions.CreateFileFromTemplateAction;
 import com.intellij.ide.actions.CreateFileFromTemplateDialog;
-import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiDirectory;
+import com.intellij.psi.PsiFile;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import icons.DartIcons;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 public class CreateDartFileAction extends CreateFileFromTemplateAction {
+  /** The plugin.xml id, also the analytics id. */
+  public static final String ID = "Dart.NewDartFile";
 
   @Override
   public @NotNull ActionUpdateThread getActionUpdateThread() {
@@ -41,11 +44,16 @@ public class CreateDartFileAction extends CreateFileFromTemplateAction {
     builder
       .setTitle(DartBundle.message("new.dart.file.title"))
       .addKind(DartBundle.message("list.item.dart.file"), DartIcons.Dart_file, "Dart File");
+  }
 
-    // Notice that this is an odd place to hook into action execution but the more
-    // expected `actionPerformed` is marked final in super.
-
-    // TODO (pq): see if there's some way to find this action's place (w/o event data).
-    Analytics.report(AnalyticsData.forAction(ActionManager.getInstance().getId(this), project));
+  @Override
+  protected @Nullable PsiFile createFile(String name, String templateName, PsiDirectory dir) {
+    final PsiFile file = super.createFile(name, templateName, dir);
+    if (file != null) {
+      // Reported once the file is created, so a cancelled dialog isn't counted. `actionPerformed` is final in super, so
+      // there's no action event here and the place isn't known.
+      Analytics.report(AnalyticsData.forAction(ID, dir.getProject()));
+    }
+    return file;
   }
 }

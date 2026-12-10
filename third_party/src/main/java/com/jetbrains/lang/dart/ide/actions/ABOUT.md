@@ -9,13 +9,13 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 - `DartStyleAction` - Reformat with Dart Style; when experimental LSP features are enabled, formats the host Dart file (or selection) and filtered `.dart` file/directory selections directly via `ReformatCodeProcessor` (routing through LSP formatting); formats via `DartAnalysisServerService.edit_format` in legacy mode.
 - `DartSortMembersAction` - Sort Members; applies `DartAnalysisServerService.edit_sortMembers` edits.
 - `DartFixAction` - experimental stub (empty bodies), not registered in `plugin.xml`.
-- `DartPubActionBase` (Kotlin) - abstract `AnAction, DumbAware` base that runs a `pub` command for a `pubspec.yaml` in the console; uses private `DartPubActionsService` coroutine scope.
+- `DartPubActionBase` (Kotlin) - abstract `AnAction, DumbAware` base that runs a `pub` command for a `pubspec.yaml` in the console; uses private `DartPubActionsService` coroutine scope. Pub actions report action analytics; the pub console's "Rerun Pub Command" button reports with the explicit id `RERUN_ACTION_ID` (`Dart.pub.rerun`).
 - `DartPubGetAction`, `DartPubUpgradeAction`, `DartPubOutdatedAction`, `DartPubCacheRepairAction` - `pub get` / `upgrade` / `outdated` / `cache repair` (repair asks for confirmation).
 - `DartPubBuildAction` + `DartPubBuildDialog` (`.java`/`.form`) - runs `pub global run webdev build --output=<in>:<out>` after a folder dialog.
-- `CreateDartFileAction` - extends `CreateFileFromTemplateAction` for new Dart files.
+- `CreateDartFileAction` - extends `CreateFileFromTemplateAction` for new Dart files; reports its action analytics event (`Dart.NewDartFile`) once the file is created, not when the dialog opens.
 - `DartServerGotoSuperHandler` - `LanguageCodeInsightActionHandler` using `search_getTypeHierarchy`.
 - `DartInheritorsSearcher` - `QueryExecutorBase` for `DefinitionsScopedSearch` backed by the Analysis Server (not an action).
-- `DartEditorNotificationsProvider` - `EditorNotificationProvider` for pubspec/SDK banners (not an action).
+- `DartEditorNotificationsProvider` - `EditorNotificationProvider` for pubspec/SDK banners (not an action). The Pub actions banner's (`PubActionsPanel`) links run the registered `Dart.pub.get`, `Dart.pub.upgrade`, `Dart.pub.outdated` and `Dart.build` actions with the action place `DartPubspecNotification`, so their analytics events are attributed to the banner.
 
 ## Invariants
 - Server-backed actions require `DartAnalysisServerService.serverReadyForRequest()`.
@@ -28,4 +28,4 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 - Shows editor notification banners.
 
 ## Verification
-- Unit tests under `third_party/src/test/java/com/jetbrains/lang/dart/ide/actions/` (`ActionUpdateThreadTest`, `DartStyleActionTest`); verify manually via the Pub banner/actions on a `pubspec.yaml` and Code > Reformat Code with 'dart format' / Sort Members.
+- Unit tests under `third_party/src/test/java/com/jetbrains/lang/dart/ide/actions/` (`ActionUpdateThreadTest`, `DartStyleActionTest`, `DartPubspecBannerAnalyticsTest`, `CreateDartFileActionTest`); verify manually via the Pub banner/actions on a `pubspec.yaml` and Code > Reformat Code with 'dart format' / Sort Members.

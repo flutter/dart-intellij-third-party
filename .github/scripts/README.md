@@ -1,6 +1,6 @@
 # Reviewer assignment
 
-`.github/workflows/assign-reviewers.yaml` runs every 20 minutes. It requests **one** reviewer per open PR, and trims the double requests that `CODEOWNERS` makes today.
+`.github/workflows/assign-reviewers.yaml` runs every 20 minutes and requests **one** reviewer per open PR. `CODEOWNERS` has no owner rules, so the workflow's pick is the only automatic request. (If the old `* @helin24 @pq` rule is ever restored, the workflow trims its double request down to one.)
 
 - **Who reviews what** (lanes, substitutes, paths, bot authors) is in **`.github/assign-reviewers.yml`**. Edit that file to change assignments; the code doesn't need to change.
 - The logic is in `assign-reviewers.js`, and the tests are in `assign-reviewers.test.js`.
@@ -39,8 +39,7 @@ Actions → *Assign reviewers* → *Run workflow*. Set `only_pr` to a PR number,
 
 ## Kill switch and rollback
 1. Set `ASSIGN_DRY_RUN` to anything other than `false` (takes effect immediately), or run `gh workflow disable assign-reviewers.yaml`.
-2. While `CODEOWNERS` still has `* @helin24 @pq`, that's all you need: behavior goes back to today's.
-3. After the `CODEOWNERS` line is removed, also revert that PR.
+2. Restore automatic requests by adding `* @helin24 @pq` back to `.github/CODEOWNERS` (or reverting #903). Without this step, new PRs get no automatic reviewer while the workflow is off.
 
 ## Run the tests
 The presubmit job `assign-reviewers-tests` runs these on every PR. To run them locally:
@@ -49,4 +48,4 @@ node --test .github/scripts/*.test.js
 ```
 
 ## Failures
-A run fails (red X) when a PR has no available reviewer, an API call fails, or more than 5 PRs would change in one run. GitHub emails whoever last edited the `cron` line.
+A run fails (red X) when a PR has no available reviewer, an API call fails (after retries), `only_pr` or `ASSIGN_SINCE` is invalid, or more than 5 PRs would change in one run. GitHub emails whoever last edited the `cron` line.
