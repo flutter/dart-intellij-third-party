@@ -36,6 +36,7 @@
 - Per-request `dart.legacy_assist` and `dart.legacy_fix` analytics latency events, which fired on every legacy quick assist and quick fix availability check (caret moves, edits, selection changes) rather than when one was applied. Applied assists and fixes are still reported (#793)
 
 ### Fixed
+- Avoid `SocketException: Socket closed` IDE internal error when stopping the LSP bridge or toggling experimental LSP features (fixes #839, #840) (#851)
 - Avoid IDE internal errors on startup when opening projects with Dart SDKs older than 3.4 or when the Dart Tooling Daemon fails to start (#841)
 - Avoid a session without the Dart Tooling Daemon (and so without DevTools, Widget Preview and IDE analytics) for projects just created with the new-project wizard, or whose Dart SDK is configured after they open (#870)
 - Avoid empty code completion for a whole session when the analysis server connected before the IDE started listening (fixes #857) (#859)

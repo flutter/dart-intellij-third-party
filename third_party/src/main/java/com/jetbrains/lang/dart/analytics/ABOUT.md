@@ -19,15 +19,20 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     Not cached; cache it on hot paths. Plugin ids are `AnalyticsConstants.DART_PLUGIN_ID` and
     `FLUTTER_PLUGIN_ID`.
 - `AnalyticsData` and subclasses `ActionData`, `AssistData`, `FixData`,
-  `LegacyRefactoringData`, `SettingsData`, `SettingsChangeData`, `SessionData`: typed event
+  `LegacyRefactoringData`, `SettingsData`, `SettingsChangeData`, `SessionData`,
+  `ProjectWizardData`: typed event
   payloads. `SettingsData` reports settings state once per project session (the first time Dart
   support is usable; see `DartSettingsAnalyticsService`), plus attribution:
   `dartPluginVersion`, `productCode`, and `flutterPluginVersion` (only when io.flutter is
   enabled). `SettingsChangeData` (`type=settings_change`) reports a single user-initiated
   change, such as toggling experimental LSP features (`id=experimental_lsp_features`, `enabled`,
-  `sdkVersion`) from `DartConfigurable.apply()`.
+  `sdkVersion`) from `DartConfigurable.apply()`. `ProjectWizardData` (`type=project_wizard`)
+  reports a project or module created by a new-project wizard; the Dart wizard's is
+  `id=dart_create` with `template` and `outcome` (see Invariants).
 - `AnalyticsConstants`: shared event field names (for example `DURATION_MS`, `ENABLED`,
-  `SDK_VERSION`, `DART_PLUGIN_VERSION`, `FLUTTER_PLUGIN_VERSION`, `PRODUCT_CODE`).
+  `SDK_VERSION`, `DART_PLUGIN_VERSION`, `FLUTTER_PLUGIN_VERSION`, `PRODUCT_CODE`, `OUTCOME`,
+  `TEMPLATE`) and values (`OUTCOME_SUCCESS`, `OUTCOME_ERROR`, `TEMPLATE_NONE`,
+  `TEMPLATE_OTHER`, `DART_CREATE`).
 - `AnalyticsConfiguration`: consent prompt and telemetry state for the session.
 - `AnalyticsReporter`: delivery strategy chosen from the configuration.
 - `DataValue`, `StringValue`, `IntValue`, `BooleanValue`: typed event field descriptors.
@@ -46,6 +51,44 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   process starts (new projects, analysis-server restarts, later DTD and child-process starts) and a
   pending consent prompt. Processes that already started (the analysis server, the project DTD)
   keep the suppressed environment they started with.
+- The Dart project wizard reports one `project_wizard` event (`id=dart_create`) per project or
+  module it sets up, from `DartModuleBuilder` (the New Project / New Module wizard and the
+  WebStorm-style generator both go through its `setupProject`):
+  - `template` is the `dart create` template id when it's one the plugin knows (`cli`,
+    `console`, `console-simple`, `package`, `server-shelf`, `web`), `builtin_cmdline` for the
+    built-in fallback template (offered only when `dart create --list-templates` returns
+    nothing), `none` when the wizard's sample-content option is off, and `other` for any other
+    template (in practice, one newer than this list). Template ids come from the SDK, so an
+    unknown one is never passed on; `DartModuleBuilder` checks the value against the fixed list.
+  - The untouched default is sample content on and the first listed template (`cli` on current
+    SDKs). The wizard remembers the last choice, including "no sample content", per IDE
+    installation.
+  - `outcome` is `success` once the content is generated (or there's none to generate), and
+    `error` when generating it failed: `dart create` exited with an error or didn't finish in 30
+    seconds (it isn't stopped then, so it may still complete), or the template threw. The
+    project is then left empty. `success` says nothing about the `pub get` that follows.
+  - `productCode` is the IDE's product code, as in the settings event (`IU`, `WS`, ...): the
+    tool label only tells Android Studio from every other IDE. The event carries no plugin or
+    SDK version; the settings event has those.
+  - Never the project's name or location. New Project and New Module aren't told apart, and
+    projects created outside the wizard (`dart create` in a terminal, clones) aren't counted.
+  - A new project isn't open yet when it's created, so the event goes through
+    `DartSettingsAnalyticsService.reportWhenUsable`: it's reported once the project is open and
+    Dart support is usable in it, at the moments the settings event is. If the analytics
+    configuration is still resolving after the bounded wait (possible for the first Dart
+    project of an IDE session), the event is dropped, as the settings event is: the project's
+    DTD has then started suppressed (see Side Effects), so it would drop the event anyway.
+  - Counting: count events, not clients. To count created projects, or to compare with the
+    Flutter plugin's `flutter_create` (which reports successes only), filter on
+    `outcome=success`. The `project_wizard` type and some `template` values (`package`, `other`)
+    are shared with `flutter_create`, so filter on `id` and group by `id` and `template`
+    together. `none` is always `success`: leave it out of error rates.
+  - The counts are a lower bound. Missing are users with telemetry off; every creation in an IDE
+    session in which the analytics notice still had to be shown (analytics stay off for that
+    session, so a new user's first projects aren't counted); projects whose SDK is older than
+    3.4, which can't run the DTD; creations made while the analytics configuration was still
+    resolving after the bounded wait, or had failed to resolve (it's retried a minute later,
+    but the event isn't); and projects closed before the event could be sent.
 - Events are delivered with `DartToolingDaemonService.sendRequest("UnifiedAnalytics.send")`.
   If the socket closes mid-send, the `WebSocketException` is caught and the event is dropped
   (never an IDE error).

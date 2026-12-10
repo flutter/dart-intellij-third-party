@@ -692,6 +692,23 @@ class SettingsChangeData(setting: String, project: Project?) :
 class SessionData(type: String, mechanism: String, project: Project?) :
   AnalyticsData(type, mechanism, project)
 
+/**
+ * Reports a project or module created by a new-project wizard (`type=project_wizard`): which wizard ([id], for example
+ * [AnalyticsConstants.DART_CREATE]), the [template] (a fixed value such as an `AnalyticsConstants.TEMPLATE_*` one,
+ * never free text) and the [outcome] ([AnalyticsConstants.OUTCOME_SUCCESS] or [AnalyticsConstants.OUTCOME_ERROR]).
+ * It also carries the IDE's product code (as the settings event does), which tells IntelliJ IDEA from WebStorm and the
+ * other IDEs that share a tool label. Never the project's name or location.
+ */
+class ProjectWizardData(id: String, template: String, outcome: String, project: Project?) :
+  AnalyticsData(AnalyticsConstants.PROJECT_WIZARD_TYPE, id, project) {
+
+  init {
+    add(AnalyticsConstants.TEMPLATE, template)
+    add(AnalyticsConstants.OUTCOME, outcome)
+    add(AnalyticsConstants.PRODUCT_CODE, Analytics.productCode)
+  }
+}
+
 abstract class AnalyticsData(type: String, val id: String?, val project: Project? = null) {
   val data = mutableMapOf<String, Any>()
 
@@ -783,6 +800,27 @@ object AnalyticsConstants {
   @JvmField
   val OUTCOME = StringValue("outcome")
 
+  /** [OUTCOME] values of a [ProjectWizardData] event. */
+  const val OUTCOME_SUCCESS = "success"
+  const val OUTCOME_ERROR = "error"
+
+  /**
+   * The template a [ProjectWizardData] event's project was created from: for the Dart wizard, a `dart create`
+   * template id that the plugin knows, `builtin_cmdline` for the plugin's built-in fallback template, or one of the
+   * `TEMPLATE_*` values below.
+   */
+  @JvmField
+  val TEMPLATE = StringValue("template")
+
+  /** No template: the wizard's "create sample content" option was off. */
+  const val TEMPLATE_NONE = "none"
+
+  /** A template the plugin doesn't know (a newer SDK's, say): its id isn't reported. */
+  const val TEMPLATE_OTHER = "other"
+
+  /** The id of the Dart wizard's [ProjectWizardData] event. */
+  const val DART_CREATE = "dart_create"
+
   @JvmField
   val EXTRACT_ALL = BooleanValue("extract_all")
 
@@ -846,6 +884,7 @@ object AnalyticsConstants {
   internal const val SETTINGS_CHANGE_TYPE = "settings_change"
   internal const val DEBUG_SESSION_TYPE = "debug_session"
   internal const val RUN_SESSION_TYPE = "run_session"
+  internal const val PROJECT_WIZARD_TYPE = "project_wizard"
 
   const val MECHANISM_APP = "app"
   const val MECHANISM_TESTS = "tests"
