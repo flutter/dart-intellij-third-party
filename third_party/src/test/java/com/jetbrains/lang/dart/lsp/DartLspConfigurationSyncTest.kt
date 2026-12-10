@@ -38,7 +38,6 @@ import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.WorkspaceService
 import java.lang.reflect.Proxy
-import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -189,36 +188,26 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
     private fun readDartConfiguration(descriptor: DartLspServerDescriptor): JsonObject =
         descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { section = "dart" }) as JsonObject
 
-    private fun connectConfigurationClient(replyGate: CompletableFuture<Unit> = CompletableFuture.completedFuture(Unit)) {
+    private fun connectConfigurationClient() {
         val descriptor = DartLspServerDescriptor(project)
         val clientType = LanguageClient::class.java
         val client = Proxy.newProxyInstance(clientType.classLoader, arrayOf(clientType)) { _, method, _ ->
             check(method.name == "configuration")
-            val snapshot = readDartConfiguration(descriptor)
-            replyGate.thenApply { listOf(snapshot) }
+            CompletableFuture.completedFuture(listOf(readDartConfiguration(descriptor)))
         } as LanguageClient
         bridgeServer.connect(client)
     }
 
-    private fun requestDartConfiguration() {
+    private fun pullDartConfiguration(): JsonObject {
         val nextReply = capturedResponses.size
         capturedListener.onResponse(
             """{"id":"das_${nextReply + 3}","method":"lsp.handle","params":{"lspMessage":{
               "id":${nextReply + 7},"jsonrpc":"2.0","method":"workspace/configuration",
               "params":{"items":[{"section":"dart"}]}}}}""",
         )
-    }
-
-    private fun dartConfigurationReply(index: Int): JsonObject {
-        assertEquals("one reply per configuration request", index + 1, capturedResponses.size)
-        return capturedResponses[index].getAsJsonObject("result").getAsJsonObject("lspResponse")
+        assertEquals("one reply per configuration request", nextReply + 1, capturedResponses.size)
+        return capturedResponses[nextReply].getAsJsonObject("result").getAsJsonObject("lspResponse")
             .getAsJsonArray("result").single().asJsonObject
-    }
-
-    private fun pullDartConfiguration(): JsonObject {
-        val nextReply = capturedResponses.size
-        requestDartConfiguration()
-        return dartConfigurationReply(nextReply)
     }
 
     private fun applyCodeStyle() {
@@ -287,13 +276,12 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
             }
         } as LspServerManager
         lateinit var sync: DartLspConfigurationSync
-        var bridgeManager: DartBridgeLspServerManager? = null
         val owner = project
         val transportProject = Proxy.newProxyInstance(Project::class.java.classLoader, arrayOf(Project::class.java)) {
             _, method, args ->
             when {
                 method.name in setOf("getService", "getServiceIfCreated") -> when (args.single()) {
-                    DartBridgeLspServerManager::class.java -> bridgeManager
+                    DartBridgeLspServerManager::class.java -> null
                     LspServerManager::class.java -> manager
                     DartLspConfigurationSync::class.java -> sync
                     else -> method.invoke(owner, *args)
@@ -315,18 +303,6 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
         assertTrue("No notification while the margin is unchanged", notifications.isEmpty())
 
         settings.RIGHT_MARGIN = 120
-        val listeningManager = project.service<DartBridgeLspServerManager>()
-        connectBridgeToTheManager(null)
-        assertTrue(listeningManager.bindAndListenForConnections())
-        try {
-            bridgeManager = listeningManager
-            sync.pushConfigurationIfChanged()
-            assertTrue("A Running platform client is not a fallback for an unpublished bridge", notifications.isEmpty())
-        } finally {
-            listeningManager.stopBridgeServer()
-            bridgeManager = null
-        }
-
         sync.scheduleLineLengthReconciliation()
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         assertEquals("The descriptor pull established the baseline", 1, notifications.size)
@@ -385,82 +361,12 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
         assertEquals(0, refreshes)
     }
 
-    fun testStartupMarginConvergesWhenApplyCanNotify() = assertStartupMarginConverges(80)
-
-    fun testStartupMarginConvergesFromAnOmittedMargin() = assertStartupMarginConverges(null)
-
-    fun testStartupMarginConvergesWhenApplyCannotFindTheBridge() = withDartMargin { settings ->
-        val manager = project.service<DartBridgeLspServerManager>()
-        connectBridgeToTheManager(null)
-        assertTrue(manager.bindAndListenForConnections())
-        try {
-            val gate = CompletableFuture<Unit>()
-            connectConfigurationClient(gate)
-            requestDartConfiguration()
-            assertTrue("The descriptor's snapshot is still pending", capturedResponses.isEmpty())
-            assertNull(manager.bridgeServer)
-
-            settings.RIGHT_MARGIN = 120
-            applyCodeStyle()
-            assertTrue("Apply found no endpoint to notify", capturedNotifications.isEmpty())
-
-            gate.complete(Unit)
-            val initial = dartConfigurationReply(0)
-            assertEquals(80, initial.get("lineLength").asInt)
-            PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-            assertTrue("Releasing the reply did not make an endpoint available", capturedNotifications.isEmpty())
-
-            // Run the same guarded publication used after startListening, without racing a socket
-            // thread against the descriptor, Apply, or the queued reconciliation.
-            val boundSocket = DartBridgeLspServerManager::class.java.getDeclaredField("serverSocket")
-                .apply { isAccessible = true }.get(manager) as ServerSocket
-            Socket().use { socket ->
-                val connection = newConnection(manager, socket, bridgeServer)
-                val publish = DartBridgeLspServerManager::class.java
-                    .getDeclaredMethod("publishConnection", ServerSocket::class.java, connection.javaClass)
-                    .apply { isAccessible = true }
-                assertEquals(true, publish.invoke(manager, boundSocket, connection))
-                assertSame(bridgeServer, manager.bridgeServer)
-                assertMarginConverged(initial)
-            }
-        } finally {
-            manager.stopBridgeServer()
-        }
-    }
-
-    private fun assertStartupMarginConverges(initialMargin: Int?) = withDartMargin { settings ->
-        settings.RIGHT_MARGIN = initialMargin ?: -1
-        val gate = CompletableFuture<Unit>()
-        connectConfigurationClient(gate)
-        requestDartConfiguration()
-
-        settings.RIGHT_MARGIN = 120
-        applyCodeStyle()
-        gate.complete(Unit)
-
-        val initial = dartConfigurationReply(0)
-        if (initialMargin == null) assertFalse(initial.has("lineLength"))
-        else assertEquals(initialMargin, initial.get("lineLength").asInt)
-        assertMarginConverged(initial)
-    }
-
-    private fun assertMarginConverged(initial: JsonObject) {
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertConfigurationNotifications()
-        val updated = pullDartConfiguration()
-        assertEquals(120, updated.get("lineLength").asInt)
-        assertEquals(initial.get("inlayHints"), updated.get("inlayHints"))
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
-        assertConfigurationNotifications()
-        assertEquals(0, refreshes)
-    }
-
     fun testNullLineLengthIsTreatedAsOmitted() = withDartMargin { settings ->
         settings.RIGHT_MARGIN = -1
         connectConfigurationClient()
         val sync = DartLspConfigurationSync.getInstance(project)
         sync.configurationSentToServer(currentSection().apply { add("lineLength", JsonNull.INSTANCE) })
-        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        applyCodeStyle()
         assertTrue(capturedNotifications.isEmpty())
 
         settings.RIGHT_MARGIN = 120

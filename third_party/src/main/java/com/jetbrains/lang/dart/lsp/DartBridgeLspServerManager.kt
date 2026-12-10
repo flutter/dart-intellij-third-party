@@ -179,7 +179,15 @@ class DartBridgeLspServerManager(private val project: Project) : Disposable {
             val launcher = createBridgeLauncher(bridge, socket)
             bridge.connect(launcher.remoteProxy)
             val newConnection = ActiveConnection(socket, bridge, launcher.startListening())
-            if (!publishConnection(currentServerSocket, newConnection)) {
+            val installed = synchronized(stateLock) {
+                if (!currentServerSocket.isClosed && serverSocket === currentServerSocket) {
+                    activeConnection = newConnection
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!installed) {
                 newConnection.close()
             }
         } catch (e: Exception) {
@@ -187,16 +195,6 @@ class DartBridgeLspServerManager(private val project: Project) : Disposable {
             server?.stop()
             socket.closeQuietly()
         }
-    }
-
-    private fun publishConnection(currentServerSocket: ServerSocket, connection: ActiveConnection): Boolean {
-        synchronized(stateLock) {
-            if (currentServerSocket.isClosed || serverSocket !== currentServerSocket) return false
-            activeConnection = connection
-        }
-        // The descriptor can answer a pull before the listening connection is visible to Apply.
-        project.serviceIfCreated<DartLspConfigurationSync>()?.scheduleLineLengthReconciliation()
-        return true
     }
 
     private fun createBridgeLauncher(server: DartBridgeLspServer, socket: Socket): Launcher<DartLanguageClient> =
