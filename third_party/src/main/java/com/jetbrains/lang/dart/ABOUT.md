@@ -24,6 +24,11 @@ project-open startup activity, and the VFS/WorkspaceModel listeners that keep th
 - `DartStartupActivity`: `ProjectActivity` run on project open (see Side Effects).
 - `DartSettingsAnalyticsService`: `@Service(PROJECT)` that reports the settings analytics event
   once per project session, the first time Dart support is usable (`reportIfNeeded()`).
+  `reportWhenUsable(data)` reports any other event at that moment too (or at once, if Dart
+  support is already usable): the project wizard uses it, because a project it has just
+  created can't deliver events yet. Neither reports before the project is open
+  (`Project.isInitialized`). If analytics are off, or the analytics configuration is still
+  resolving after the bounded wait, both are dropped.
 - `DartFileListener`: `AsyncFileListener` that schedules "Dart Packages" library updates.
 - `DartWorkspaceModelChangeListener`: `WorkspaceModelChangeListener` that shares
   "Dart Packages" library upkeep with `DartFileListener`.
@@ -73,7 +78,8 @@ project-open startup activity, and the VFS/WorkspaceModel listeners that keep th
     (`serverReadyForRequest`) unless a new project is waiting for its first `pub get`. The DTD
     doesn't wait for `pub get`.
   - `DartSettingsAnalyticsService.reportIfNeeded()` reports settings analytics
-    (`Analytics.report(SettingsData)`) unless analytics are suppressed, once per session.
+    (`Analytics.report(SettingsData)`) unless analytics are suppressed, once per session,
+    and any event waiting from `reportWhenUsable`.
 - `DartFileListener` and `DartWorkspaceModelChangeListener` update the "Dart Packages" library.
   `DartWorkspaceModelChangeListener` also starts the DTD, and requests the settings event, when
   Dart support is enabled, or the Dart SDK library changes, after open. `DartPubActionBase` does

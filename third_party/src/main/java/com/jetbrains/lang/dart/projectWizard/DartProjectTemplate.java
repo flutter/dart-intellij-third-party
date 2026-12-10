@@ -10,6 +10,7 @@ import com.jetbrains.lang.dart.logging.PluginLogger;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.Consumer;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.ide.runner.server.DartCommandLineRunConfiguration;
 import com.jetbrains.lang.dart.ide.runner.server.DartCommandLineRunConfigurationType;
 import com.jetbrains.lang.dart.ide.runner.server.DartCommandLineRunnerParameters;
@@ -50,6 +51,14 @@ public abstract class DartProjectTemplate {
 
   public @NotNull @Nls String getDescription() {
     return myDescription;
+  }
+
+  /**
+   * This template's value in the project wizard analytics event: one of a fixed set of known values, never free text.
+   * Package-private, so only this plugin's templates can choose it; any other template reports the default.
+   */
+  @NotNull @NonNls String getAnalyticsId() {
+    return AnalyticsConstants.TEMPLATE_OTHER;
   }
 
   public abstract Collection<VirtualFile> generateProject(@NotNull String sdkRoot,
