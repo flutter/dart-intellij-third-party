@@ -19,7 +19,8 @@ internal object DartLspWorkspaceConfiguration {
         CodeStyle.getSettings(project).getCommonSettings(DartLanguage.INSTANCE).RIGHT_MARGIN.takeIf { it >= 0 }
 
     fun buildDartSection(project: Project): JsonObject =
-        DartLspInlayHintsConfiguration.buildDartSection().apply {
+        JsonObject().apply {
+            add(DartLspInlayHintsConfiguration.INLAY_HINTS_KEY, DartLspInlayHintsConfiguration.buildInlayHints())
             lineLength(project)?.let { addProperty(LINE_LENGTH_KEY, it) }
         }
 }
