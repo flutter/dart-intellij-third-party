@@ -3553,7 +3553,6 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
         val das = DartAnalysisServerService.getInstance(project)
         val expectedAlwaysSubscribed = listOf(
-            AnalysisService.NAVIGATION,
             AnalysisService.OVERRIDES,
             AnalysisService.OUTLINE,
             AnalysisService.IMPLEMENTED,
@@ -3963,6 +3962,56 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
                     remoteEndpointLogger.filter = previousFilter
                 }
             }
+        }
+    }
+
+    fun testUpdateSubscriptionsOmitsNavigationWhenLspNavigationEnabled() {
+        val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        val das = DartAnalysisServerService.getInstance(project)
+
+        fun latestSubscriptions(): JsonObject {
+            capturedRequests.clear()
+            das.updateSubscriptions()
+            val request = requireNotNull(capturedRequests.find { it.get("method")?.asString == "analysis.setSubscriptions" }) {
+                "analysis.setSubscriptions request should be sent"
+            }
+            return request.getAsJsonObject("params").getAsJsonObject("subscriptions")
+        }
+
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+            withPinnedSdkVersion("3.15.0") {
+                val lspNavSubscriptions = latestSubscriptions()
+                assertFalse(
+                    "NAVIGATION should be omitted when LSP navigation and code actions are enabled",
+                    lspNavSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+                assertTrue("OVERRIDES should still be subscribed", lspNavSubscriptions.has(AnalysisService.OVERRIDES))
+            }
+
+            withPinnedSdkVersion("3.14.0-100.0.dev") {
+                val inlineGapSubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should remain subscribed while legacy DartInlineHandler is active",
+                    inlineGapSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+
+            withPinnedSdkVersion("3.13.0") {
+                val oldSdkSubscriptions = latestSubscriptions()
+                assertTrue("NAVIGATION should be subscribed on SDK < 3.14", oldSdkSubscriptions.has(AnalysisService.NAVIGATION))
+            }
+
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+            withPinnedSdkVersion("3.15.0") {
+                val legacySubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should be subscribed when experimental LSP is disabled",
+                    legacySubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
         }
     }
 

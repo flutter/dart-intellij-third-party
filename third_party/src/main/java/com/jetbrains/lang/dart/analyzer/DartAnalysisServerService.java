@@ -732,6 +732,12 @@ public final class DartAnalysisServerService implements Disposable {
     return sdk != null && isDartSdkVersionSufficientForLspNavigation(sdk.getVersion());
   }
 
+  static boolean isLegacyNavigationSubscriptionNeeded(final @NotNull Project project) {
+    // DartInlineHandler still reads cached navigation regions until LSP code actions are enabled
+    // (MIN_LSP_CODE_ACTIONS_SDK_VERSION is slightly newer than MIN_LSP_NAVIGATION_SDK_VERSION).
+    return !isLspNavigationEnabled(project) || !isLspCodeActionsEnabled(project);
+  }
+
   public static boolean isDartSdkVersionSufficientForLspCompletion(@NotNull String sdkVersion) {
     return DartSdkUpdateChecker.compareDartSdkVersions(sdkVersion, MIN_LSP_COMPLETION_SDK_VERSION) >= 0;
   }
@@ -2240,7 +2246,9 @@ public final class DartAnalysisServerService implements Disposable {
       if (!isLspHighlightingActive(myProject)) {
         subscriptions.put(AnalysisService.HIGHLIGHTS, myVisibleFileUris);
       }
-      subscriptions.put(AnalysisService.NAVIGATION, myVisibleFileUris);
+      if (isLegacyNavigationSubscriptionNeeded(myProject)) {
+        subscriptions.put(AnalysisService.NAVIGATION, myVisibleFileUris);
+      }
       subscriptions.put(AnalysisService.OVERRIDES, myVisibleFileUris);
       subscriptions.put(AnalysisService.OUTLINE, myVisibleFileUris);
       subscriptions.put(AnalysisService.IMPLEMENTED, myVisibleFileUris);
