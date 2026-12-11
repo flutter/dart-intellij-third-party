@@ -3553,7 +3553,6 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
         val das = DartAnalysisServerService.getInstance(project)
         val expectedAlwaysSubscribed = listOf(
-            AnalysisService.NAVIGATION,
             AnalysisService.OVERRIDES,
             AnalysisService.OUTLINE,
             AnalysisService.IMPLEMENTED,
@@ -3967,11 +3966,8 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testUpdateSubscriptionsOmitsNavigationWhenLspNavigationEnabled() {
-        val properties = PropertiesComponent.getInstance(project)
+        val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
         val das = DartAnalysisServerService.getInstance(project)
-        val sdk = requireNotNull(DartSdk.getDartSdk(project))
-        val versionField = DartSdk::class.java.getDeclaredField("myVersion").apply { isAccessible = true }
-        val originalVersion = sdk.version
 
         fun latestSubscriptions(): JsonObject {
             capturedRequests.clear()
@@ -3983,27 +3979,39 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         }
 
         try {
-            properties.setValue("dart.lsp.experimental.enabled", true, true)
-            versionField.set(sdk, "3.15.0")
-            val lspNavSubscriptions = latestSubscriptions()
-            assertFalse("NAVIGATION should be omitted when LSP navigation and code actions are enabled", lspNavSubscriptions.has("NAVIGATION"))
-            assertTrue("OVERRIDES should still be subscribed", lspNavSubscriptions.has("OVERRIDES"))
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+            withPinnedSdkVersion("3.15.0") {
+                val lspNavSubscriptions = latestSubscriptions()
+                assertFalse(
+                    "NAVIGATION should be omitted when LSP navigation and code actions are enabled",
+                    lspNavSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+                assertTrue("OVERRIDES should still be subscribed", lspNavSubscriptions.has(AnalysisService.OVERRIDES))
+            }
 
-            versionField.set(sdk, "3.14.0-100.0.dev")
-            val inlineGapSubscriptions = latestSubscriptions()
-            assertTrue("NAVIGATION should remain subscribed while legacy DartInlineHandler is active", inlineGapSubscriptions.has("NAVIGATION"))
+            withPinnedSdkVersion("3.14.0-100.0.dev") {
+                val inlineGapSubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should remain subscribed while legacy DartInlineHandler is active",
+                    inlineGapSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
 
-            versionField.set(sdk, "3.13.0")
-            val oldSdkSubscriptions = latestSubscriptions()
-            assertTrue("NAVIGATION should be subscribed on SDK < 3.14", oldSdkSubscriptions.has("NAVIGATION"))
+            withPinnedSdkVersion("3.13.0") {
+                val oldSdkSubscriptions = latestSubscriptions()
+                assertTrue("NAVIGATION should be subscribed on SDK < 3.14", oldSdkSubscriptions.has(AnalysisService.NAVIGATION))
+            }
 
-            properties.setValue("dart.lsp.experimental.enabled", false, true)
-            versionField.set(sdk, "3.15.0")
-            val legacySubscriptions = latestSubscriptions()
-            assertTrue("NAVIGATION should be subscribed when experimental LSP is disabled", legacySubscriptions.has("NAVIGATION"))
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+            withPinnedSdkVersion("3.15.0") {
+                val legacySubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should be subscribed when experimental LSP is disabled",
+                    legacySubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
         } finally {
-            properties.unsetValue("dart.lsp.experimental.enabled")
-            versionField.set(sdk, originalVersion)
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
         }
     }
 
