@@ -39,7 +39,9 @@ class DartDevToolsService(private val myProject: Project) : Disposable {
 
     val sdk = DartSdk.getDartSdk(myProject)?.takeIf { isDartSdkVersionSufficient(it) } ?: return
 
-    val commandLine = GeneralCommandLine().withWorkDirectory(sdk.homePath)
+    // No working directory: inherit the IDE's. Never the SDK directory, which Windows would then keep from being renamed
+    // (https://github.com/flutter/flutter-intellij/issues/7668).
+    val commandLine = GeneralCommandLine()
     commandLine.charset = StandardCharsets.UTF_8
     commandLine.exePath = FileUtil.toSystemDependentName(DartSdkUtil.getDartExePath(sdk))
     commandLine.addParameter("devtools")
