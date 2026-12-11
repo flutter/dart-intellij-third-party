@@ -6,6 +6,7 @@ import com.intellij.openapi.application.QueryExecutorBase;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.platform.dartlsp.impl.features.navigation.LspGotoImplementationTarget;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.search.SearchScope;
 import com.intellij.psi.search.searches.DefinitionsScopedSearch;
@@ -17,6 +18,7 @@ import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.ide.hierarchy.DartHierarchyUtil;
 import com.jetbrains.lang.dart.psi.DartComponent;
 import com.jetbrains.lang.dart.psi.DartComponentName;
+import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.jetbrains.lang.dart.util.DartResolveUtil;
 import org.dartlang.analysis.server.protocol.Element;
 import org.dartlang.analysis.server.protocol.Location;
@@ -96,6 +98,8 @@ public final class DartInheritorsSearcher extends QueryExecutorBase<PsiElement, 
     ApplicationManager.getApplication().runReadAction(() -> {
       final PsiElement element = parameters.getElement();
       if (element.getLanguage() != DartLanguage.INSTANCE) return;
+      if (DartConfigurable.isExperimentalLspFeaturesEnabled(element.getProject()) &&
+          LspGotoImplementationTarget.isImplementationAction()) return;
 
       final DartComponentType componentType = DartComponentType.typeOf(element);
       if (componentType != DartComponentType.CLASS &&
