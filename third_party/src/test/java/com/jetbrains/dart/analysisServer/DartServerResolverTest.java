@@ -12,12 +12,17 @@ import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiFileSystemItem;
 import com.intellij.psi.PsiReference;
 import com.intellij.psi.impl.file.PsiDirectoryImpl;
+import com.intellij.psi.impl.source.resolve.ResolveCache;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
+import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.psi.DartComponent;
 import com.jetbrains.lang.dart.psi.DartComponentName;
+import com.jetbrains.lang.dart.psi.DartUriElement;
+import com.jetbrains.lang.dart.psi.impl.DartFileReference;
+import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.util.CaretPositionInfo;
 import com.jetbrains.lang.dart.util.DartTestUtils;
@@ -573,6 +578,46 @@ public class DartServerResolverTest extends CodeInsightFixtureTestCase {
                B() : <caret expected='file.dart -> A -> A'>super();
                B.foo() : <caret expected='file.dart -> A -> foo'>super.<caret expected='file.dart -> A -> foo'>foo();
              }""");
+  }
+
+  public void testDisabledWhenLspNavigationEnabled() {
+    myFixture.addFileToProject("other.dart", "void targetFn() {}");
+    PsiFile file = myFixture.addFileToProject("file.dart", "import 'other.dart';\nvoid main() {\n  targetFn();\n}");
+    myFixture.openFileInEditor(file.getVirtualFile());
+    myFixture.doHighlighting();
+
+    DartUriElement uriElement = PsiTreeUtil.findChildOfType(file, DartUriElement.class);
+    assertNotNull(uriElement);
+    DartFileReference fileRef = null;
+    for (PsiReference ref : uriElement.getReferences()) {
+      if (ref instanceof DartFileReference dartFileRef) {
+        fileRef = dartFileRef;
+        break;
+      }
+    }
+    assertNotNull(fileRef);
+
+    PsiReference callRef = file.findReferenceAt(file.getText().indexOf("targetFn"));
+    assertNotNull(callRef);
+
+    assertNotNull(fileRef.resolve());
+    assertNotNull(callRef.resolve());
+
+    DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
+    ResolveCache.getInstance(getProject()).clearCache(true);
+    try {
+      assertTrue(DartAnalysisServerService.isLspNavigationEnabled(getProject()));
+      // DartFileReference resolves locally (#868) and stays enabled for file-level Find Usages.
+      assertNotNull(fileRef.resolve());
+      assertNull(callRef.resolve());
+    }
+    finally {
+      DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), false);
+      ResolveCache.getInstance(getProject()).clearCache(true);
+    }
+
+    assertNotNull(fileRef.resolve());
+    assertNotNull(callRef.resolve());
   }
 
   // TODO(jwren) revisit to fix or remove
