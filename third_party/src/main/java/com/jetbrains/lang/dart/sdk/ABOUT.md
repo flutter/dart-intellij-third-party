@@ -30,7 +30,10 @@ SDK discovery and validation, SDK update checks, and the Dart settings page.
   experimental LSP flag, and webdev port.
 - `DartSdkUpdateChecker` reads the latest `VERSION` file from `storage.googleapis.com/dart-archive`
   and can show an update notification. `DartAnalysisServerService` triggers it through
-  `mayBeCheckForSdkUpdate`.
+  `mayBeCheckForSdkUpdate`. Clicks on the notification's actions report action events with
+  `place=DartSdkUpdateNotification` (see [analytics](../analytics/ABOUT.md)), never the SDK
+  versions; `createSdkUpdateNotification` builds it and takes the actions as parameters, so
+  tests open no web page or settings dialog.
 - `DartSdkLibUtil` and `DartConfigurable` modify project libraries and module dependencies.
 - When the experimental LSP setting changes, applying `DartConfigurable` stops the LSP bridge,
   updates client capabilities, and starts the bridge again (`DartBridgeLspServerManager`).

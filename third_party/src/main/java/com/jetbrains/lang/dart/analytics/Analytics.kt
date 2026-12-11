@@ -821,6 +821,14 @@ object AnalyticsConstants {
   /** The id of the Dart wizard's [ProjectWizardData] event. */
   const val DART_CREATE = "dart_create"
 
+  /**
+   * The ids of clicks on the links of the notifications about the Dart SDK and Dart support, reported as action events
+   * whose place names the notification. These links aren't registered actions.
+   */
+  const val DOWNLOAD_DART_SDK_ID = "Dart.sdk.download"
+  const val OPEN_DART_SETTINGS_ID = "Dart.settings.open"
+  const val ENABLE_DART_SUPPORT_ID = "Dart.support.enable"
+
   @JvmField
   val EXTRACT_ALL = BooleanValue("extract_all")
 

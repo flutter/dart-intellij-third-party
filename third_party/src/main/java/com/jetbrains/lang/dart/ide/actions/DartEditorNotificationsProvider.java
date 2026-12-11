@@ -2,6 +2,7 @@
 package com.jetbrains.lang.dart.ide.actions;
 
 import com.intellij.ide.BrowserUtil;
+import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationType;
@@ -20,6 +21,8 @@ import com.intellij.ui.EditorNotificationPanel;
 import com.intellij.ui.EditorNotificationProvider;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.DartFileType;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.flutter.FlutterUtil;
 import com.jetbrains.lang.dart.sdk.*;
@@ -33,6 +36,15 @@ import javax.swing.*;
 import java.util.function.Function;
 
 public final class DartEditorNotificationsProvider implements EditorNotificationProvider {
+  /**
+   * The analytics places of clicks on the links of the banners shown when there is no Dart SDK, when it is too old, and when Dart
+   * support isn't enabled, and of the notification shown once it has been enabled.
+   */
+  static final String NO_SDK_PLACE = "DartNoSdkNotification";
+  static final String OLD_SDK_PLACE = "DartOldSdkNotification";
+  static final String SUPPORT_NOT_ENABLED_PLACE = "DartSupportNotification";
+  static final String SUPPORT_ENABLED_PLACE = "DartSupportEnabledNotification";
+
   @Override
   public @Nullable Function<? super @NotNull FileEditor, ? extends @Nullable JComponent> collectNotificationData(@NotNull Project project,
                                                                                                                  @NotNull VirtualFile file) {
@@ -82,7 +94,9 @@ public final class DartEditorNotificationsProvider implements EditorNotification
 
       if (!DartAnalysisServerService.isDartSdkVersionSufficient(sdk)) {
         String message = DartBundle.message("old.dart.sdk.configured", DartAnalysisServerService.MIN_SDK_VERSION, sdk.getVersion());
-        return fileEditor -> createNoDartSdkPanel(fileEditor, project, message);
+        return fileEditor -> createSdkPanel(fileEditor, project, message, OLD_SDK_PLACE,
+                                            new OpenWebPageRunnable(DartSdkUpdateChecker.SDK_STABLE_DOWNLOAD_URL),
+                                            new OpenDartSettingsRunnable(project));
       }
     }
 
@@ -92,25 +106,96 @@ public final class DartEditorNotificationsProvider implements EditorNotification
   public @NotNull EditorNotificationPanel createNoDartSdkPanel(@NotNull FileEditor fileEditor,
                                                                @NotNull Project project,
                                                                @NlsContexts.Label String message) {
-    final String downloadUrl = DartSdkUpdateChecker.SDK_STABLE_DOWNLOAD_URL;
+    return createSdkPanel(fileEditor, project, message, NO_SDK_PLACE,
+                          new OpenWebPageRunnable(DartSdkUpdateChecker.SDK_STABLE_DOWNLOAD_URL),
+                          new OpenDartSettingsRunnable(project));
+  }
 
+  /**
+   * The banner shown when there is no Dart SDK, or it is too old. Clicks on its links report action events with {@code place} as
+   * their place (see {@link #reporting}).
+   *
+   * @param downloadSdk  opens the SDK download page.
+   * @param openSettings opens the Dart settings page.
+   */
+  @VisibleForTesting
+  static @NotNull EditorNotificationPanel createSdkPanel(@NotNull FileEditor fileEditor,
+                                                         @NotNull Project project,
+                                                         @NlsContexts.Label String message,
+                                                         @NotNull String place,
+                                                         @NotNull Runnable downloadSdk,
+                                                         @NotNull Runnable openSettings) {
     final EditorNotificationPanel panel =
       new EditorNotificationPanel(fileEditor, EditorNotificationPanel.Status.Warning).icon(DartIcons.Dart_16).text(message);
-    panel.createActionLabel(DartBundle.message("download.dart.sdk"), new OpenWebPageRunnable(downloadUrl));
-    panel.createActionLabel(DartBundle.message("open.dart.settings"), new OpenDartSettingsRunnable(project));
+    panel.createActionLabel(DartBundle.message("download.dart.sdk"),
+                            reporting(project, AnalyticsConstants.DOWNLOAD_DART_SDK_ID, place, downloadSdk));
+    panel.createActionLabel(DartBundle.message("open.dart.settings"),
+                            reporting(project, AnalyticsConstants.OPEN_DART_SETTINGS_ID, place, openSettings));
     return panel;
   }
 
   private static @NotNull EditorNotificationPanel createNotificationToEnableDartSupport(@NotNull FileEditor fileEditor,
                                                                                         @NotNull Module module) {
+    return createEnableDartSupportPanel(fileEditor, module, new EnableDartSupportForModule(module),
+                                        new OpenDartSettingsRunnable(module.getProject()));
+  }
+
+  /**
+   * The banner shown when Dart support isn't enabled for the file's module. Clicks on its links report action events with this
+   * banner as their place (see {@link #reporting}).
+   *
+   * @param enableSupport enables Dart support for the module.
+   * @param openSettings  opens the Dart settings page.
+   */
+  @VisibleForTesting
+  static @NotNull EditorNotificationPanel createEnableDartSupportPanel(@NotNull FileEditor fileEditor,
+                                                                       @NotNull Module module,
+                                                                       @NotNull Runnable enableSupport,
+                                                                       @NotNull Runnable openSettings) {
+    final Project project = module.getProject();
     final String message = DartSdkLibUtil.isIdeWithMultipleModuleSupport()
                            ? DartBundle.message("dart.support.is.not.enabled.for.module.0", module.getName())
                            : DartBundle.message("dart.support.is.not.enabled.for.project");
     final EditorNotificationPanel panel =
       new EditorNotificationPanel(fileEditor, EditorNotificationPanel.Status.Warning).icon(DartIcons.Dart_16).text(message);
-    panel.createActionLabel(DartBundle.message("enable.dart.support"), new EnableDartSupportForModule(module));
-    panel.createActionLabel(DartBundle.message("open.dart.settings"), new OpenDartSettingsRunnable(module.getProject()));
+    panel.createActionLabel(DartBundle.message("enable.dart.support"),
+                            reporting(project, AnalyticsConstants.ENABLE_DART_SUPPORT_ID, SUPPORT_NOT_ENABLED_PLACE, enableSupport));
+    panel.createActionLabel(DartBundle.message("open.dart.settings"),
+                            reporting(project, AnalyticsConstants.OPEN_DART_SETTINGS_ID, SUPPORT_NOT_ENABLED_PLACE, openSettings));
     return panel;
+  }
+
+  /**
+   * The notification shown once "Enable Dart support" has enabled it. A click on its link reports an action event with this
+   * notification as its place.
+   *
+   * @param openSettings opens the Dart settings page.
+   */
+  @VisibleForTesting
+  static @NotNull Notification createSupportEnabledNotification(@NotNull Project project,
+                                                                @NotNull @NlsContexts.NotificationTitle String title,
+                                                                @NotNull @NlsContexts.NotificationContent String message,
+                                                                @NotNull Runnable openSettings) {
+    return NotificationGroupManager.getInstance()
+      .getNotificationGroup("Dart Support")
+      .createNotification(title, message, NotificationType.INFORMATION)
+      .addAction(NotificationAction.createSimple(
+        DartBundle.message("open.dart.settings"),
+        reporting(project, AnalyticsConstants.OPEN_DART_SETTINGS_ID, SUPPORT_ENABLED_PLACE, openSettings)));
+  }
+
+  /**
+   * Wraps a link's {@code action} so that a click first reports an action event with the given id and place. The event is reported
+   * once Dart support is usable in the project: most of these notifications are shown when it isn't.
+   */
+  private static @NotNull Runnable reporting(@NotNull Project project,
+                                             @NotNull String id,
+                                             @NotNull String place,
+                                             @NotNull Runnable action) {
+    return () -> {
+      DartSettingsAnalyticsService.reportClickWhenUsable(project, id, place);
+      action.run();
+    };
   }
 
   @VisibleForTesting
@@ -172,13 +257,7 @@ public final class DartEditorNotificationsProvider implements EditorNotification
                              : DartBundle.message("dart.support.enabled");
         final String message = DartBundle.message("dart.sdk.0.open.dart.settings", sdk.getVersion());
 
-        NotificationGroupManager.getInstance()
-          .getNotificationGroup("Dart Support")
-          .createNotification(title, message, NotificationType.INFORMATION)
-          .addAction(NotificationAction.createSimple(DartBundle.message("open.dart.settings"), ()-> {
-            DartConfigurable.openDartSettings(project);
-          }))
-          .notify(project);
+        createSupportEnabledNotification(project, title, message, new OpenDartSettingsRunnable(project)).notify(project);
       }
     }
   }

@@ -18,6 +18,7 @@ import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import com.jetbrains.lang.dart.sdk.DartSdk
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,5 +162,26 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
 
     @JvmStatic
     fun getInstance(project: Project): DartSettingsAnalyticsService = project.service()
+
+    /**
+     * Reports a click on a notification's link as an action event with the given [id] and [place], through
+     * [reportWhenUsable]: the notifications about a missing Dart SDK or Dart support are usually shown when Dart
+     * support isn't usable, and a click on one is what tends to make it so. [id] and [place] must be fixed values
+     * (constants), never free text. Never fails the click: a failure to report is swallowed (a cancellation is passed
+     * on).
+     */
+    @JvmStatic
+    fun reportClickWhenUsable(project: Project, id: String, place: String) {
+      try {
+        if (project.isDisposed) return
+        getInstance(project).reportWhenUsable(AnalyticsData.forAction(id, place, project))
+      }
+      catch (e: CancellationException) {
+        // (A ProcessCanceledException is one too.)
+        throw e
+      }
+      catch (_: Exception) {
+      }
+    }
   }
 }
