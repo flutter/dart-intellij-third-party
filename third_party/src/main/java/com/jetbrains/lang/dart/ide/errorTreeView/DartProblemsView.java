@@ -15,8 +15,6 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.NlsContexts.TabTitle;
-
-import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileManager;
@@ -242,6 +240,11 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
     }
   }
 
+  @VisibleForTesting
+  public @Nullable Notification getNotification() {
+    return myNotification;
+  }
+
   private void showNotification(@NotNull NotificationType notificationType,
                                 @NotNull @NlsContexts.NotificationTitle String title,
                                 @Nullable @NlsContexts.NotificationContent String content,
@@ -252,8 +255,15 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
 
     if (myDisabledForSession) return;
 
+    // Legacy callers (such as flutter-intellij's LaunchState) may embed `<a href='open.dart.analysis'>...</a>`;
+    // strip the inline anchor tag so we rely solely on the native NotificationAction button below and avoid
+    // calling the deprecated Notification.setListener API (blocked by Plugin Verifier baselines).
+    final String sanitizedContent = content == null
+                                    ? ""
+                                    : content.replaceAll("<a\\s+href=['\"]open\\.dart\\.analysis['\"]>(.*?)</a>", "$1");
+
     final Notification notification = NotificationGroupManager.getInstance().getNotificationGroup("Dart Analysis")
-      .createNotification(title, StringUtil.notNullize(content), notificationType);
+      .createNotification(title, sanitizedContent, notificationType);
 
     if (addOpenAnalysisAction) {
       notification.addAction(NotificationAction.createSimple(
