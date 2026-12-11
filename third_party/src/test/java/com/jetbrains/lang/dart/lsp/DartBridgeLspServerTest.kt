@@ -3966,6 +3966,47 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         }
     }
 
+    fun testUpdateSubscriptionsOmitsNavigationWhenLspNavigationEnabled() {
+        val properties = PropertiesComponent.getInstance(project)
+        val das = DartAnalysisServerService.getInstance(project)
+        val sdk = requireNotNull(DartSdk.getDartSdk(project))
+        val versionField = DartSdk::class.java.getDeclaredField("myVersion").apply { isAccessible = true }
+        val originalVersion = sdk.version
+
+        fun latestSubscriptions(): JsonObject {
+            capturedRequests.clear()
+            das.updateSubscriptions()
+            val request = requireNotNull(capturedRequests.find { it.get("method")?.asString == "analysis.setSubscriptions" }) {
+                "analysis.setSubscriptions request should be sent"
+            }
+            return request.getAsJsonObject("params").getAsJsonObject("subscriptions")
+        }
+
+        try {
+            properties.setValue("dart.lsp.experimental.enabled", true, true)
+            versionField.set(sdk, "3.15.0")
+            val lspNavSubscriptions = latestSubscriptions()
+            assertFalse("NAVIGATION should be omitted when LSP navigation and code actions are enabled", lspNavSubscriptions.has("NAVIGATION"))
+            assertTrue("OVERRIDES should still be subscribed", lspNavSubscriptions.has("OVERRIDES"))
+
+            versionField.set(sdk, "3.14.0-100.0.dev")
+            val inlineGapSubscriptions = latestSubscriptions()
+            assertTrue("NAVIGATION should remain subscribed while legacy DartInlineHandler is active", inlineGapSubscriptions.has("NAVIGATION"))
+
+            versionField.set(sdk, "3.13.0")
+            val oldSdkSubscriptions = latestSubscriptions()
+            assertTrue("NAVIGATION should be subscribed on SDK < 3.14", oldSdkSubscriptions.has("NAVIGATION"))
+
+            properties.setValue("dart.lsp.experimental.enabled", false, true)
+            versionField.set(sdk, "3.15.0")
+            val legacySubscriptions = latestSubscriptions()
+            assertTrue("NAVIGATION should be subscribed when experimental LSP is disabled", legacySubscriptions.has("NAVIGATION"))
+        } finally {
+            properties.unsetValue("dart.lsp.experimental.enabled")
+            versionField.set(sdk, originalVersion)
+        }
+    }
+
     private class MockLanguageClient : DartLanguageClient {
         var publishedDiagnostics: PublishDiagnosticsParams? = null
         var publishedClosingLabels: DartPublishClosingLabelsParams? = null

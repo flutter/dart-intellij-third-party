@@ -26,6 +26,7 @@ import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.wm.IdeFocusManager;
+import com.intellij.psi.impl.source.resolve.ResolveCache;
 import com.intellij.ui.CheckboxTree;
 import com.intellij.ui.CheckboxTreeListener;
 import com.intellij.ui.CheckboxTreeTable;
@@ -408,6 +409,7 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
       DartAnalysisServerService dasService = DartAnalysisServerService.getInstance(myProject);
       dasService.updateClientCapabilities();
       dasService.updateSubscriptions();
+      ResolveCache.getInstance(myProject).clearCache(true);
       DaemonCodeAnalyzer.getInstance(myProject).restart("Dart settings changed");
       bridgeManager.startBridgeServer();
     }
