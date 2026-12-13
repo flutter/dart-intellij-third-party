@@ -28,7 +28,9 @@ project-open startup activity, and the VFS/WorkspaceModel listeners that keep th
   support is already usable): the project wizard uses it, because a project it has just
   created can't deliver events yet. Neither reports before the project is open
   (`Project.isInitialized`). If analytics are off, or the analytics configuration is still
-  resolving after the bounded wait, both are dropped.
+  resolving after the bounded wait, both are dropped. `reportClickWhenUsable(project, id,
+  place)` reports a click on a notification's link that way, as an action event, and never
+  fails the click: the notifications about the Dart SDK and Dart support use it.
 - `DartFileListener`: `AsyncFileListener` that schedules "Dart Packages" library updates.
 - `DartWorkspaceModelChangeListener`: `WorkspaceModelChangeListener` that shares
   "Dart Packages" library upkeep with `DartFileListener`.
