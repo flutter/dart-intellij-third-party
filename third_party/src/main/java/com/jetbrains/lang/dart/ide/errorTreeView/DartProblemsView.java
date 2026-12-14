@@ -255,6 +255,8 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
 
     if (myDisabledForSession) return;
 
+    // TODO(https://github.com/flutter/dart-intellij-third-party/issues/455): Remove this workaround once older
+    // flutter-intellij releases that embed `<a href='open.dart.analysis'>...</a>` have aged out.
     // Legacy callers (such as flutter-intellij's LaunchState) may embed `<a href='open.dart.analysis'>...</a>`;
     // strip the inline anchor tag so we rely solely on the native NotificationAction button below and avoid
     // calling the deprecated Notification.setListener API (blocked by Plugin Verifier baselines).
