@@ -829,6 +829,13 @@ object AnalyticsConstants {
   const val OPEN_DART_SETTINGS_ID = "Dart.settings.open"
   const val ENABLE_DART_SUPPORT_ID = "Dart.support.enable"
 
+  /**
+   * The ids of clicks on a notification's own links that turn it away: for this session ("Don't show for this
+   * session"), or for good ("Never show again"). Closing a notification any other way isn't reported.
+   */
+  const val NOTIFICATION_DISMISS_ID = "Dart.notification.dismiss"
+  const val NOTIFICATION_DISABLE_ID = "Dart.notification.disable"
+
   @JvmField
   val EXTRACT_ALL = BooleanValue("extract_all")
 

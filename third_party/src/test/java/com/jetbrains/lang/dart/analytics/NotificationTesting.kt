@@ -7,13 +7,37 @@
 package com.jetbrains.lang.dart.analytics
 
 import com.intellij.notification.Notification
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService
 import org.junit.Assert.assertEquals
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Helpers for tests of the analytics events reported by clicks on a notification's actions. */
 object NotificationTesting {
+  /**
+   * Returns a list that collects the click events reported in [project], from now until [disposable] is disposed.
+   * Clicks are reported through [DartSettingsAnalyticsService], once Dart support is usable in the project.
+   */
+  fun collectClickEvents(project: Project, disposable: Disposable): List<AnalyticsData> {
+    val service = DartSettingsAnalyticsService.getInstance(project)
+    service.resetForTests() // The light project, and so this service, is shared with other tests.
+    val events = CopyOnWriteArrayList<AnalyticsData>()
+    service.reportEventForTests = { events.add(it) }
+    Disposer.register(disposable) { service.resetForTests() }
+    return events
+  }
+
+  /** Waits until [events] has [count] events, dispatching EDT events meanwhile. */
+  fun awaitEvents(events: List<AnalyticsData>, count: Int) {
+    PlatformTestUtil.waitWithEventsDispatching("The clicks weren't reported", { events.size >= count }, 10)
+  }
+
   /**
    * Runs the action of [notification] with the given text, as a click on it does.
    *

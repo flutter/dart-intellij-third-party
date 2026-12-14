@@ -119,6 +119,31 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
       not the click's.
   - Only clicks are reported, not that a notification was shown, so there are counts but no
     click-through rate.
+- Clicks on the actions of the notifications about analysis and the webdev server report action
+  events the same way (a `place` that names the notification, the plugin's own ids, clicks only,
+  through `reportClickWhenUsable`). Never the notification's text, which can hold an error
+  message or a file name. A click is reported at once when Dart support is usable. These
+  notifications can also appear when it isn't (an SDK from 2.12 up to 3.4 runs the analysis
+  server but not the DTD; the server can also run with Dart enabled in no module): the click
+  is then held, and lost unless Dart support becomes usable in the same project session, as
+  for the notifications above.
+  - `DartAnalysisNotification`: the notification about analysis errors, shown when a launch
+    finds some (the Flutter plugin's launches show it too). `Dart.analysis.open` is a click on
+    "Open Dart Analysis", `Dart.notification.dismiss` on "Don't show for this session", and
+    `Dart.notification.disable` on "Never show again" (the last two are in
+    `AnalyticsConstants`). Closing the notification any other way isn't reported, so the two
+    that turn it away undercount.
+  - `DartAnalysisIssueNotification`: the notification about an analysis server error, which
+    only appears in the Notifications tool window. `Dart.analysisIssue.viewDetails` is a click
+    on "View Details".
+  - `DartAnalysisServerNotification`: a question from the analysis server.
+    `Dart.analysisServer.promptAction` is a click on any of its actions: the actions come from
+    the server, so the event doesn't say which one it was, or what the question was. It counts
+    answered questions, "yes" and "no" alike. In the current SDK sources the questions are the
+    "dart fix" prompt (at most once per server session) and the confirmations of a rename or
+    refactoring that has problems.
+  - `DartWebdevNotification`: the notification that the webdev server's output has errors or
+    warnings. `Dart.webdev.open` is a click on "Open Dart Webdev Server".
 - Events are delivered with `DartToolingDaemonService.sendRequest("UnifiedAnalytics.send")`.
   If the socket closes mid-send, the `WebSocketException` is caught and the event is dropped
   (never an IDE error).
