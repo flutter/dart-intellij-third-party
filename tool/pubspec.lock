@@ -33,6 +33,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.1"
+  io:
+    dependency: transitive
+    description:
+      name: io
+      sha256: "2635216ca6a737e60de577ffa1a48a0bec76ca8a62917cfc1bb88c14c570646f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.0"
   json_annotation:
     dependency: transitive
     description:
@@ -85,10 +93,10 @@ packages:
     dependency: "direct dev"
     description:
       name: skills_lint
-      sha256: b7af62b95189d9f80c397c13133bb9a5dfae079cc18a7e3236ab3ea2d79edc41
+      sha256: "7ea0798fce8c016602ce00c7b74384b5edae34c1e1ca108dd27a6a52dc750186"
       url: "https://pub.dev"
     source: hosted
-    version: "0.5.3"
+    version: "0.5.5"
   source_span:
     dependency: transitive
     description:

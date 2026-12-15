@@ -15,11 +15,12 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 - `CreateDartFileAction` - extends `CreateFileFromTemplateAction` for new Dart files; reports its action analytics event (`Dart.NewDartFile`) once the file is created, not when the dialog opens.
 - `DartServerGotoSuperHandler` - `LanguageCodeInsightActionHandler` using `search_getTypeHierarchy`.
 - `DartInheritorsSearcher` - `QueryExecutorBase` for `DefinitionsScopedSearch` backed by the Analysis Server (not an action).
-- `DartEditorNotificationsProvider` - `EditorNotificationProvider` for pubspec/SDK banners (not an action). The Pub actions banner's (`PubActionsPanel`) links run the registered `Dart.pub.get`, `Dart.pub.upgrade`, `Dart.pub.outdated` and `Dart.build` actions with the action place `DartPubspecNotification`, so their analytics events are attributed to the banner.
+- `DartEditorNotificationsProvider` - `EditorNotificationProvider` for pubspec/SDK banners (not an action). The Pub actions banner's (`PubActionsPanel`) links run the registered `Dart.pub.get`, `Dart.pub.upgrade`, `Dart.pub.outdated` and `Dart.build` actions with the action place `DartPubspecNotification`, so their analytics events are attributed to the banner. The links of its other banners (no Dart SDK, Dart SDK too old, Dart support not enabled) and of the "Dart support enabled" notification aren't registered actions: a click reports an action event with the banner's place (`DartNoSdkNotification`, `DartOldSdkNotification`, `DartSupportNotification`, `DartSupportEnabledNotification`) once Dart support is usable (see [analytics](../../analytics/ABOUT.md)). `createSdkPanel`, `createEnableDartSupportPanel` and `createSupportEnabledNotification` build them and take the links' actions as parameters, so tests open no web page or settings dialog.
 
 ## Invariants
 - Server-backed actions require `DartAnalysisServerService.serverReadyForRequest()`.
 - File processing actions extend `AbstractDartFileProcessingAction`; Pub actions extend `DartPubActionBase`; `CreateDartFileAction` extends `CreateFileFromTemplateAction`.
+- With experimental LSP enabled, `DartInheritorsSearcher` yields only inside the Go to Implementation UI action (using the copied platform action predicate). The UI remains LSP-only even without capability or on empty/error responses; direct `DefinitionsScopedSearch` queries on Dart declarations retain the legacy hierarchy path with either flag value.
 
 ## Side Effects
 - Runs `pub get`, `upgrade`, `outdated`, `cache repair`, and `global run webdev build` processes.

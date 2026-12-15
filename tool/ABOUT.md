@@ -23,7 +23,7 @@ Contains repository maintenance and automated validation tooling for AI agent sk
 - `check_agent_skills.sh`: Reads `README.md` and scans `.agents/skills/` directory structure; outputs to stdout/stderr.
 - `check_ai_config.sh`: Reads `.aiexclude`, `.gemini/config.yaml`, and `.agents/rules/*.md`; calls `git check-ignore`.
 - `validate_skills.sh`: Resolves pub dependencies into `tool/.dart_tool/`.
-- `provision_dart.sh`: Downloads Dart SDK zip from Google storage into the current directory, unpacks it into `../dart-sdk`, and deletes the zip.
+- `provision_dart.sh`: Downloads Dart SDK zip from Google storage into the current directory, unpacks it into `../dart-sdk`, and deletes the zip. It unpacks with `unzip`; on Windows without `unzip` (Git Bash on newer GitHub runner images), with Windows' own `tar.exe`.
 
 ## Verification
 - Build / Analysis: `bash -n check_agent_skills.sh check_ai_config.sh provision_dart.sh validate_skills.sh`

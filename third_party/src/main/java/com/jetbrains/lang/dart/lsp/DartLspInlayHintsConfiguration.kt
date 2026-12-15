@@ -56,9 +56,9 @@ object DartLspInlayHintsConfiguration {
         linkedSetOf(PARAMETER_NAMES_KEY) + TYPE_CATEGORIES.map { it.first }
 
     /**
-     * Builds the whole `dart` configuration section, i.e. `{"inlayHints": {...}}`.
+     * Builds the `inlayHints` object within the `dart` configuration section.
      */
-    fun buildDartSection(): JsonObject {
+    fun buildInlayHints(): JsonObject {
         val inlayHints = JsonObject()
 
         val parameterNames = JsonObject()
@@ -75,9 +75,7 @@ object DartLspInlayHintsConfiguration {
             inlayHints.add(serverKey, category)
         }
 
-        val dartSection = JsonObject()
-        dartSection.add(INLAY_HINTS_KEY, inlayHints)
-        return dartSection
+        return inlayHints
     }
 
     private fun parameterNamesMode(): String {

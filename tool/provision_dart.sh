@@ -34,11 +34,22 @@ if [ ! -d "../dart-sdk" ]; then
     exit 1
   fi
   
-  URL="https://storage.googleapis.com/dart-archive/channels/stable/release/${DART_VERSION}/sdk/dartsdk-${OS}-${ARCH}-release.zip"
-  
+  ARCHIVE="dartsdk-${OS}-${ARCH}-release.zip"
+  URL="https://storage.googleapis.com/dart-archive/channels/stable/release/${DART_VERSION}/sdk/${ARCHIVE}"
+
   curl -fLO "$URL"
-  unzip -q "dartsdk-${OS}-${ARCH}-release.zip" -d ../
-  rm "dartsdk-${OS}-${ARCH}-release.zip"
+  if command -v unzip > /dev/null 2>&1; then
+    unzip -q "$ARCHIVE" -d ../
+  elif [ "$OS" = "windows" ]; then
+    # Git Bash has no unzip on newer GitHub Windows runner images. Windows' own tar (bsdtar) reads zip archives; the
+    # tar on Git Bash's PATH (GNU tar) doesn't, so name Windows' one by its full path. (Git Bash may see the variable
+    # under either spelling.)
+    "$(cygpath -u "${SystemRoot:-${SYSTEMROOT:-C:\\Windows}}")/System32/tar.exe" -xf "$ARCHIVE" -C ../
+  else
+    echo "unzip is needed to extract the Dart SDK, and wasn't found."
+    exit 1
+  fi
+  rm "$ARCHIVE"
 else
   echo "../dart-sdk already exists, skipping download."
 fi

@@ -6,6 +6,8 @@ package com.jetbrains.lang.dart.lsp;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.platform.dartlsp.api.customization.LspFormattingDisabled;
 import com.intellij.platform.dartlsp.api.customization.LspFormattingSupport;
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationDisabled;
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationSupport;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.jetbrains.lang.dart.sdk.DartConfigurable;
@@ -78,6 +80,24 @@ public class DartLspExperimentalFeaturesTest extends CodeInsightFixtureTestCase 
     }
     assertFalse(support.shouldFormatThisFileExclusivelyByServer(
       new LightVirtualFile("injected.dart", ""), false, true));
+  }
+
+  public void testImplementationMethodAndDescriptorFollowFlagTransitions() {
+    final var method = LspMethod.valueOf("IMPLEMENTATION");
+    assertEquals("textDocument/implementation", method.getMethod());
+    assertEquals("implementation navigation", method.getPresentableName());
+    assertTrue(method.isExperimental());
+    assertTrue(LspMethod.Companion.getExperimentalFeatures().contains(method));
+    final var descriptor = new DartLspServerDescriptor(getProject());
+    for (boolean enabled : new boolean[]{true, false, true}) {
+      PropertiesComponent.getInstance(getProject()).setValue("dart.lsp.experimental.enabled", enabled, true);
+      final var customizer = descriptor.getLspCustomization().getGoToImplementationCustomizer();
+      if (enabled) {
+        assertTrue(customizer instanceof LspGoToImplementationSupport);
+      } else {
+        assertSame(LspGoToImplementationDisabled.INSTANCE, customizer);
+      }
+    }
   }
 
   public void testLspMethodsExperimentalStatus() {
