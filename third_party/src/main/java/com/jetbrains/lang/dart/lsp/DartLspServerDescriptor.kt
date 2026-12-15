@@ -9,6 +9,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
+import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.ApplicationManager
@@ -539,6 +540,8 @@ open class DartLsp4jClient @JvmOverloads constructor(
                             future.complete(actionItem)
                             notification.expire()
                         }
+
+                        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
                     })
                 }
                 notification.whenExpired { future.complete(null) }
