@@ -1732,6 +1732,24 @@ private class LspRenameTargetFile(
     # 21. (#945 / IJPL-265559) Guard project service lookups during/after project disposal in LspServerManagerImpl and LspServerImpl.
     apply_disposal_guard_patches(base_dir)
 
+    # 22. Make Lsp4jClient.showMessageRequest open for DartLsp4jClient (#657; workaround for IJPL-265166, IJPL-265167).
+    # Remove once upstream LspServerNotificationsHandlerImpl.showMessageRequest fixes modal contexts (IJPL-265166)
+    # and completes the CompletableFuture on notification expiry/empty actions (IJPL-265167).
+    if os.path.exists(lsp4j_client_path):
+        with open(lsp4j_client_path, "r", encoding="utf-8") as f:
+            lsp4j_client_content = f.read()
+        old_show_msg_req = "  final override fun showMessageRequest(params: ShowMessageRequestParams): CompletableFuture<MessageActionItem> ="
+        new_show_msg_req = (
+            "  // Dart patch: make showMessageRequest open for DartLsp4jClient (#657; workaround for IJPL-265166, IJPL-265167)\n"
+            "  override fun showMessageRequest(params: ShowMessageRequestParams): CompletableFuture<MessageActionItem> ="
+        )
+        if old_show_msg_req in lsp4j_client_content:
+            lsp4j_client_content = lsp4j_client_content.replace(old_show_msg_req, new_show_msg_req)
+            with open(lsp4j_client_path, "w", encoding="utf-8") as f:
+                f.write(lsp4j_client_content)
+        elif new_show_msg_req not in lsp4j_client_content:
+            raise RuntimeError("Step #22: expected showMessageRequest declaration in Lsp4jClient.kt")
+
     print("Patch applied successfully!")
 
 def apply_implementation_navigation_backport(base_dir):
