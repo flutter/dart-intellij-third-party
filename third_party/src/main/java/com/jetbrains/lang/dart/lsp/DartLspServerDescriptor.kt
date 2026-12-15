@@ -6,8 +6,17 @@
 package com.jetbrains.lang.dart.lsp
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.BrowserUtil
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
@@ -79,10 +88,12 @@ import com.intellij.platform.dartlsp.api.customization.LspTypeHierarchySupport
 import com.intellij.platform.dartlsp.api.customization.LspWorkspaceSymbolDisabled
 import com.intellij.psi.PsiFile
 import com.intellij.util.io.URLUtil
+import com.jetbrains.lang.dart.DartBundle
 import com.jetbrains.lang.dart.DartFileType
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.highlight.DartSyntaxHighlighterColors
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
+import com.jetbrains.lang.dart.logging.PluginLogger
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CodeAction
@@ -91,11 +102,18 @@ import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.ConfigurationItem
 import org.eclipse.lsp4j.InitializeResult
+import org.eclipse.lsp4j.MessageActionItem
+import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.PublishDiagnosticsCapabilities
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.SemanticTokenModifiers
 import org.eclipse.lsp4j.SemanticTokenTypes
+import org.eclipse.lsp4j.ShowMessageRequestParams
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
+import java.net.URI
+import java.net.URISyntaxException
+import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import javax.swing.Icon
 
 /**
@@ -131,10 +149,16 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
             val pd = td.publishDiagnostics ?: PublishDiagnosticsCapabilities().also { td.publishDiagnostics = it }
             pd.relatedInformation = true
             pd.codeDescriptionSupport = true
-            experimental = mapOf("closingLabels" to emptyMap<String, Any>())
+            experimental = mapOf(
+                "closingLabels" to emptyMap<String, Any>(),
+                "supportsWindowShowMessageRequest" to true,
+            )
         }
 
-    override fun createInitializationOptions(): Any = mapOf("closingLabels" to true)
+    override fun createInitializationOptions(): Any = mapOf(
+        "closingLabels" to true,
+        "allowOpenUri" to true,
+    )
 
     override fun getWorkspaceConfiguration(item: ConfigurationItem): Any? {
         if (item.section == DartLspWorkspaceConfiguration.SECTION) {
@@ -427,14 +451,18 @@ object DartLspSemanticTokensSupport : LspSemanticTokensSupport() {
 }
 
 /**
- * Custom [Lsp4jClient] that intercepts standard `textDocument/publishDiagnostics` notifications
- * to update the Dart Analysis tool window (`DartProblemsView`) identically in both Bridge mode and Full LSP
- * (while delegating to [super.publishDiagnostics] for editor highlightings and squiggles), and handles
- * custom `dart/textDocument/publishClosingLabels` notifications via [DartLanguageClient].
+ * Custom [Lsp4jClient] that:
+ * - Intercepts standard `textDocument/publishDiagnostics` notifications to update the Dart Analysis tool window
+ *   (`DartProblemsView`) while delegating to [super.publishDiagnostics] for editor highlightings and squiggles.
+ * - Handles `window/showMessageRequest` with modal-context awareness (IJPL-265166) and guaranteed
+ *   [CompletableFuture] completion on dismissal/expiry, empty actions, or project disposal (IJPL-265167).
+ * - Handles custom `dart/textDocument/publishClosingLabels` and `dart/openUri` notifications via [DartLanguageClient].
  */
-open class DartLsp4jClient(
+open class DartLsp4jClient @JvmOverloads constructor(
     private val project: Project,
     handler: LspServerNotificationsHandler,
+    private val isModalContext: () -> Boolean = { ModalityState.current() != ModalityState.nonModal() },
+    private val browseUri: (String) -> Unit = { BrowserUtil.browse(it) },
 ) : Lsp4jClient(handler), DartLanguageClient {
 
     override fun publishDiagnostics(params: PublishDiagnosticsParams) {
@@ -452,5 +480,97 @@ open class DartLsp4jClient(
         if (params.uri != null) {
             DartLspClosingLabelsService.getInstance(project).updateClosingLabels(params.uri, params.labels)
         }
+    }
+
+    override fun showMessageRequest(params: ShowMessageRequestParams): CompletableFuture<MessageActionItem> {
+        if (project.isDisposed) return CompletableFuture.completedFuture(null)
+
+        val message: @NlsSafe String = params.message.orEmpty()
+        val actions = params.actions.orEmpty().filterNotNull()
+        val future = CompletableFuture<MessageActionItem>()
+
+        // Do not pass project.disposed as invokeLater's expiration condition: if the project disposes before
+        // this runnable executes, we still need to complete the future with null so the server does not hang.
+        ApplicationManager.getApplication().invokeLater({
+            try {
+                if (project.isDisposed) {
+                    future.complete(null)
+                    return@invokeLater
+                }
+
+                if (actions.isNotEmpty() && isModalContext()) {
+                    val icon = when (params.type) {
+                        MessageType.Error -> Messages.getErrorIcon()
+                        MessageType.Warning -> Messages.getWarningIcon()
+                        else -> Messages.getInformationIcon()
+                    }
+                    val choice = Messages.showDialog(
+                        project,
+                        message,
+                        DartBundle.message("dart.lsp.message.request.title"),
+                        actions.map { it.title.orEmpty() }.toTypedArray(),
+                        0,
+                        icon,
+                    )
+                    future.complete(actions.getOrNull(choice))
+                    return@invokeLater
+                }
+
+                val notificationType = when (params.type) {
+                    MessageType.Error -> NotificationType.ERROR
+                    MessageType.Warning -> NotificationType.WARNING
+                    else -> NotificationType.INFORMATION
+                }
+                val notification = NotificationGroupManager.getInstance()
+                    .getNotificationGroup(NOTIFICATION_GROUP_ID)
+                    .createNotification(message, notificationType)
+
+                if (actions.isEmpty()) {
+                    notification.notify(project)
+                    future.complete(null)
+                    return@invokeLater
+                }
+
+                for (actionItem in actions) {
+                    val actionLabel: @NlsSafe String = actionItem.title.orEmpty()
+                    notification.addAction(object : AnAction(actionLabel) {
+                        override fun actionPerformed(e: AnActionEvent) {
+                            // Complete before expiring so whenExpired does not race ahead with null.
+                            future.complete(actionItem)
+                            notification.expire()
+                        }
+                    })
+                }
+                notification.whenExpired { future.complete(null) }
+                notification.notify(project)
+            } catch (t: Throwable) {
+                future.complete(null)
+                throw t
+            }
+        }, ModalityState.any())
+
+        return future
+    }
+
+    override fun openUri(params: DartOpenUriParams) {
+        if (project.isDisposed) return
+        val uriString = params.uri?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val parsed = try {
+            URI(uriString)
+        } catch (e: URISyntaxException) {
+            LOG.warn("Ignoring malformed dart/openUri notification: $uriString", e)
+            return
+        }
+        val scheme = parsed.scheme?.lowercase(Locale.ROOT)
+        if ((scheme != "http" && scheme != "https") || parsed.host.isNullOrBlank()) {
+            LOG.warn("Ignoring dart/openUri with unsupported URI: $uriString")
+            return
+        }
+        browseUri(uriString)
+    }
+
+    companion object {
+        private val LOG = PluginLogger.createLogger(DartLsp4jClient::class.java)
+        private const val NOTIFICATION_GROUP_ID = "Dart Analysis Server"
     }
 }
