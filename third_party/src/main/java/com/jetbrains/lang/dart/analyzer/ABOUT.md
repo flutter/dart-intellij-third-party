@@ -9,11 +9,17 @@ client-side cache of server results, and error reporting.
 - `DartAnalysisServerService`: project-level service that owns the DAS connection,
   requests, and listeners.
 - `DartAnalysisServerImpl` (internal): `RemoteAnalysisServerImpl` subclass that handles
-  server-initiated requests such as opening URLs and showing messages.
+  server-initiated requests such as opening URLs and showing messages. A click on any action of
+  a message's notification reports an action event with `place=DartAnalysisServerNotification`
+  and one fixed id (see [analytics](../analytics/ABOUT.md)), never the message or the action's
+  label; `createServerMessageNotification` builds the notification.
 - `DartServerData`: cache of diagnostics, highlights, navigation, outline, and other
   per-file server results.
 - `DartServerRootsHandler`: computes and sends analysis roots.
 - `DartAnalysisServerErrorHandler`: logs DAS errors to the IDE event log with on-demand details.
+  A click on the notification's "View Details" action reports an action event with
+  `place=DartAnalysisIssueNotification` (see [analytics](../analytics/ABOUT.md)), never the
+  error's text; `createIssueNotification` builds the notification.
 - `DartAnalysisServerMessages`: sends and receives analysis-busy messages on the project message bus.
 - `DartClosingLabelManager`: application-level service that toggles the closing-labels
   declarative inlay provider.
@@ -35,4 +41,6 @@ client-side cache of server results, and error reporting.
   `~/.dartServer` (`%LOCALAPPDATA%\.dartServer` on Windows).
 
 ## Verification
-- Tests live under `third_party/src/test/java/com/jetbrains/dart/analysisServer`.
+- Tests live under `third_party/src/test/java/com/jetbrains/dart/analysisServer`, and (for the
+  workspace edits and configuration, and the analytics events of the notifications' actions)
+  under `third_party/src/test/java/com/jetbrains/lang/dart/analyzer`.

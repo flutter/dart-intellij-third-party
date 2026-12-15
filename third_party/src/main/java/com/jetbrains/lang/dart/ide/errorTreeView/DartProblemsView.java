@@ -29,12 +29,15 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.concurrency.ThreadingAssertions;
 import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerMessages;
 import icons.DartIcons;
 import org.dartlang.analysis.server.protocol.AnalysisError;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import javax.swing.*;
 
@@ -52,6 +55,15 @@ import java.util.Set;
 )
 public final class DartProblemsView implements PersistentStateComponent<DartProblemsViewSettings>, Disposable {
   public static final @NonNls String TOOLWINDOW_ID = "Dart Analysis"; // the same as in plugin.xml, this is not a user-visible string
+
+  /**
+   * The analytics place of clicks on the actions of the notification about analysis errors, shown when a launch finds some, and the id
+   * of its "Open Dart Analysis" action.
+   */
+  @VisibleForTesting
+  static final String NOTIFICATION_PLACE = "DartAnalysisNotification";
+  @VisibleForTesting
+  static final String OPEN_ANALYSIS_ID = "Dart.analysis.open";
 
   private static final int TABLE_REFRESH_PERIOD = 300;
 
@@ -245,6 +257,13 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
     return myNotification;
   }
 
+  /** Lets a test show the notification again: the light test project, and so this service, is shared between tests. */
+  @TestOnly
+  void resetNotificationsForTests() {
+    clearNotifications();
+    myDisabledForSession = false;
+  }
+
   private void showNotification(@NotNull NotificationType notificationType,
                                 @NotNull @NlsContexts.NotificationTitle String title,
                                 @Nullable @NlsContexts.NotificationContent String content,
@@ -271,6 +290,7 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
       notification.addAction(NotificationAction.createSimple(
         DartBundle.message("notification.open.dart.analysis.action.text"),
         () -> {
+          DartSettingsAnalyticsService.reportClickWhenUsable(myProject, OPEN_ANALYSIS_ID, NOTIFICATION_PLACE);
           notification.expire();
           ToolWindow toolWindow = getDartAnalysisToolWindow();
           if (toolWindow != null) {
@@ -284,6 +304,7 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
       notification.addAction(NotificationAction.createSimple(
         DartBundle.message("notification.don.t.show.for.this.session.action.text"),
         () -> {
+          DartSettingsAnalyticsService.reportClickWhenUsable(myProject, AnalyticsConstants.NOTIFICATION_DISMISS_ID, NOTIFICATION_PLACE);
           notification.expire();
           myDisabledForSession = true;
         }
@@ -292,6 +313,7 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
       notification.addAction(NotificationAction.createSimple(
         DartBundle.message("notification.never.show.again.action.text"),
         () -> {
+          DartSettingsAnalyticsService.reportClickWhenUsable(myProject, AnalyticsConstants.NOTIFICATION_DISABLE_ID, NOTIFICATION_PLACE);
           notification.expire();
 
           final Notification innerNotification = NotificationGroupManager.getInstance().getNotificationGroup("Dart Analysis")

@@ -27,6 +27,7 @@ import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.util.Consumer;
 import com.intellij.util.net.NetKt;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
 import com.jetbrains.lang.dart.ide.actions.DartPubActionBase;
 import com.jetbrains.lang.dart.ide.runner.DartConsoleFilter;
 import com.jetbrains.lang.dart.ide.runner.DartRelativePathsConsoleFilter;
@@ -42,6 +43,7 @@ import io.netty.handler.codec.http.*;
 import io.netty.util.ReferenceCounted;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.builtInWebServer.BuiltInWebServerKt;
 import org.jetbrains.builtInWebServer.ConsoleManager;
 import org.jetbrains.builtInWebServer.NetService;
@@ -67,6 +69,10 @@ final class PubServerService extends NetService {
 
   private static final String DART_WEBDEV = "Dart Webdev";
   private static final NotificationGroup NOTIFICATION_GROUP = NotificationGroupManager.getInstance().getNotificationGroup("Dart Webdev");
+
+  /** The analytics place and id of a click on the "Open Dart Webdev Server" action of the notification about the webdev server's output. */
+  static final String OUTPUT_NOTIFICATION_PLACE = "DartWebdevNotification";
+  static final String OPEN_WEBDEV_ID = "Dart.webdev.open";
 
   private volatile VirtualFile firstServedDir;
 
@@ -407,16 +413,30 @@ final class PubServerService extends NetService {
 
       myNotificationAboutErrors = isError; // previous errors are already reported, so reset our flag
 
-      final String message = DartBundle.message(myNotificationAboutErrors ? "dart.webdev.server.output.contains.errors"
-                                                                          : "dart.webdev.server.output.contains.warnings");
-
-      final Notification notification = NOTIFICATION_GROUP.createNotification(message, NotificationType.WARNING);
-      notification.addAction(NotificationAction.createSimple(DartBundle.message("open.dart.webdev.server.action.text"), () -> {
-                notification.expire();
-                ToolWindowManager.getInstance(myProject).getToolWindow(DART_WEBDEV).activate(null);
-              }));
+      final Notification notification = createOutputNotification(
+        myProject, myNotificationAboutErrors, () -> ToolWindowManager.getInstance(myProject).getToolWindow(DART_WEBDEV).activate(null));
       myNotification = notification;
       notification.notify(myProject);
     }
+  }
+
+  /**
+   * The notification that the webdev server's output has errors (or, without {@code aboutErrors}, warnings). A click on its "Open
+   * Dart Webdev Server" action reports an action event with this notification as its place.
+   *
+   * @param openWebdevWindow opens the Dart Webdev tool window.
+   */
+  @VisibleForTesting
+  static @NotNull Notification createOutputNotification(@NotNull Project project, boolean aboutErrors, @NotNull Runnable openWebdevWindow) {
+    final String message = DartBundle.message(aboutErrors ? "dart.webdev.server.output.contains.errors"
+                                                          : "dart.webdev.server.output.contains.warnings");
+
+    final Notification notification = NOTIFICATION_GROUP.createNotification(message, NotificationType.WARNING);
+    notification.addAction(NotificationAction.createSimple(DartBundle.message("open.dart.webdev.server.action.text"), () -> {
+      DartSettingsAnalyticsService.reportClickWhenUsable(project, OPEN_WEBDEV_ID, OUTPUT_NOTIFICATION_PLACE);
+      notification.expire();
+      openWebdevWindow.run();
+    }));
+    return notification;
   }
 }
