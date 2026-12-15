@@ -10,7 +10,7 @@
 ### Removed
 
 ### Fixed
-- Starting the Dart Tooling Daemon and DevTools without the Dart SDK directory as their working directory (they now inherit the IDE's, like the analysis server), so that on Windows the SDK can be replaced while the IDE is open (`flutter upgrade` failed with `Rename-Item ... being used by another process`; flutter/flutter-intellij#922)
+- Starting the Dart Tooling Daemon and DevTools without the Dart SDK directory as their working directory (they now inherit the IDE's, like the analysis server), so that on Windows the SDK can be replaced while the IDE is open (`flutter upgrade` failed with `Rename-Item ... being used by another process`, flutter/flutter-intellij#7668) (#922)
 - Strip dead `<a href='open.dart.analysis'>` markup from pre-run analysis error notifications (#883)
 - Preserving closing delimiters (`)`, `]`, `}`, quotes) when accepting LSP code completion with `Tab` (#874)
 - Avoid `NoClassDefFoundError` for `XLineBreakpointTypeBase` on IntelliJ IDEA 2026.3+ by declaring required `platform`, `lang`, and `xdebugger` module dependencies in `plugin.xml` (fixes #885) (#890)
