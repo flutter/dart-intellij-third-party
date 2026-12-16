@@ -55,7 +55,6 @@ import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent;
 import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.fileEditor.impl.FileOffsetsManager;
-import com.intellij.openapi.fileTypes.FileTypeRegistry;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
@@ -83,7 +82,7 @@ import com.intellij.util.TimeoutUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.io.URLUtil;
 import com.jetbrains.lang.dart.DartBundle;
-import com.jetbrains.lang.dart.DartFileType;
+import com.jetbrains.lang.dart.DartEditorListener;
 import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsConfiguration;
 import com.jetbrains.lang.dart.assists.DartQuickAssistIntention;
@@ -103,7 +102,6 @@ import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.sdk.DartSdkUpdateChecker;
 import com.jetbrains.lang.dart.sdk.DartSdkUtil;
-import com.jetbrains.lang.dart.util.PubspecYamlUtil;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import kotlinx.coroutines.CoroutineScope;
@@ -1113,13 +1111,6 @@ public final class DartAnalysisServerService implements Disposable {
     myProject.getMessageBus().connect().subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, new FileEditorManagerListener() {
       @Override
       public void fileOpened(final @NotNull FileEditorManager source, final @NotNull VirtualFile file) {
-        if (PubspecYamlUtil.PUBSPEC_YAML.equals(file.getName()) ||
-            FileTypeRegistry.getInstance().isFileOfType(file, DartFileType.INSTANCE)) {
-          DartSdkUpdateChecker.mayBeCheckForSdkUpdate(source.getProject());
-        }
-
-        updateCurrentFile();
-
         if (isLocalAnalyzableFile(file)) {
           myServerData.onFileOpened(file);
           updateVisibleFiles();
@@ -1128,8 +1119,6 @@ public final class DartAnalysisServerService implements Disposable {
 
       @Override
       public void selectionChanged(@NotNull FileEditorManagerEvent event) {
-        updateCurrentFile();
-
         final VirtualFile newFile = event.getNewFile();
         final boolean isNewFileAnalyzable = isLocalAnalyzableFile(newFile);
 
@@ -1143,8 +1132,6 @@ public final class DartAnalysisServerService implements Disposable {
 
       @Override
       public void fileClosed(final @NotNull FileEditorManager source, final @NotNull VirtualFile file) {
-        updateCurrentFile();
-
         if (isLocalAnalyzableFile(file)) {
           // file could be opened in more than one editor, so this check is needed
           if (FileEditorManager.getInstance(myProject).getSelectedEditor(file) == null) {
@@ -1271,11 +1258,7 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   private @Nullable VirtualFile getCurrentOpenFile() {
-    final VirtualFile[] files = FileEditorManager.getInstance(myProject).getSelectedFiles();
-    if (files.length > 0 && files[0].isInLocalFileSystem()) {
-      return files[0];
-    }
-    return null;
+    return DartEditorListener.getCurrentOpenFile(myProject);
   }
 
   public void updateVisibleFiles() {

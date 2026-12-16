@@ -17,6 +17,7 @@ The Dart Analysis tool window (problems table with filters and settings) and act
 
 ## Invariants
 - Problems are populated from Analysis Server error notifications (DAS mode) or LSP `textDocument/publishDiagnostics` notifications.
+- Active-file filtering ("Current file" / "Current package") is kept in sync by `DartEditorListener` whenever `DartProblemsView` exists and the "Dart Analysis" tool window is already available, and initialized from the currently selected local editor when `DartAnalysisToolWindowFactory.createToolWindowContent` runs.
 
 ## Side Effects
 - Shows a tool window; persists filter settings.

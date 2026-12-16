@@ -12,6 +12,7 @@ import com.intellij.notification.NotificationGroupManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.Couple;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
@@ -25,7 +26,9 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.Objects;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,8 +40,10 @@ public final class DartSdkUpdateChecker {
     "https://storage.googleapis.com/dart-archive/channels/stable/release/latest/VERSION";
   private static final String SDK_DEV_UPDATE_CHECK_URL = "https://storage.googleapis.com/dart-archive/channels/dev/release/latest/VERSION";
 
-  private static final String DART_LAST_SDK_CHECK_KEY = "DART_LAST_SDK_CHECK_KEY";
+  @VisibleForTesting
+  static final String DART_LAST_SDK_CHECK_KEY = "DART_LAST_SDK_CHECK_KEY";
   private static final long CHECK_INTERVAL = TimeUnit.DAYS.toMillis(1);
+  private static final Object CHECK_LOCK = new Object();
 
   @VisibleForTesting
   static final String NOTIFICATION_GROUP_ID = "Dart SDK Update";
@@ -52,33 +57,47 @@ public final class DartSdkUpdateChecker {
   private static final Pattern SEMANTIC_VERSION_PATTERN = Pattern.compile("(\\d+\\.\\d+\\.\\d+)([0-9A-Za-z\\-+.]*)");
 
   public static void mayBeCheckForSdkUpdate(final @NotNull Project project) {
-    if (Registry.is("dart.projects.without.pubspec", false)) return;
+    mayBeCheckForSdkUpdate(project, DartSdk::getDartSdk, DartSdkUpdateChecker::getSdkUpdateInfo);
+  }
+
+  @VisibleForTesting
+  static @Nullable Future<?> mayBeCheckForSdkUpdate(
+    final @NotNull Project project,
+    final @NotNull Function<? super Project, ? extends @Nullable DartSdk> sdkProvider,
+    final @NotNull Function<? super DartSdkUpdateOption, ? extends @Nullable SdkUpdateInfo> updateInfoFetcher
+  ) {
+    if (Registry.is("dart.projects.without.pubspec", false)) return null;
 
     final DartSdkUpdateOption option = DartSdkUpdateOption.getDartSdkUpdateOption();
-    if (option == DartSdkUpdateOption.DoNotCheck) return;
+    if (option == DartSdkUpdateOption.DoNotCheck) return null;
 
     final long lastCheckedMillis = PropertiesComponent.getInstance().getLong(DART_LAST_SDK_CHECK_KEY, 0);
-    if (System.currentTimeMillis() - lastCheckedMillis < CHECK_INTERVAL) return;
+    if (System.currentTimeMillis() - lastCheckedMillis < CHECK_INTERVAL) return null;
 
-    final DartSdk sdk = DartSdk.getDartSdk(project);
-    if (sdk == null) return;
+    return ApplicationManager.getApplication().executeOnPooledThread(() -> {
+      final DartSdk sdk = ApplicationManager.getApplication().runReadAction(
+        (Computable<@Nullable DartSdk>)() -> project.isDisposed() ? null : sdkProvider.apply(project)
+      );
+      if (sdk == null) return;
 
-    if (FlutterUtil.getFlutterRoot(sdk.getHomePath()) != null) return; // Dart SDK inside Flutter SDK is updated using another mechanism
+      if (FlutterUtil.getFlutterRoot(sdk.getHomePath()) != null) return; // Dart SDK inside Flutter SDK is updated using another mechanism
 
-    ApplicationManager.getApplication().executeOnPooledThread(() -> {
-      if (!project.isDisposed()) {
-        PropertiesComponent.getInstance().setValue(DART_LAST_SDK_CHECK_KEY, String.valueOf(System.currentTimeMillis()));
+      synchronized (CHECK_LOCK) {
+        if (project.isDisposed()) return;
+        final long now = System.currentTimeMillis();
+        if (now - PropertiesComponent.getInstance().getLong(DART_LAST_SDK_CHECK_KEY, 0) < CHECK_INTERVAL) return;
+        PropertiesComponent.getInstance().setValue(DART_LAST_SDK_CHECK_KEY, String.valueOf(now));
+      }
 
-        final String currentSdkVersion = sdk.getVersion();
-        final SdkUpdateInfo sdkUpdateInfo = getSdkUpdateInfo(option);
+      final String currentSdkVersion = sdk.getVersion();
+      final SdkUpdateInfo sdkUpdateInfo = updateInfoFetcher.apply(option);
 
-        if (sdkUpdateInfo != null && compareDartSdkVersions(sdkUpdateInfo.myVersion, currentSdkVersion) > 0) {
-          ApplicationManager.getApplication().invokeLater(
-            () -> notifySdkUpdateAvailable(project, currentSdkVersion, sdkUpdateInfo.myVersion, sdkUpdateInfo.myDownloadUrl),
-            ModalityState.nonModal(),
-            project.getDisposed()
-          );
-        }
+      if (sdkUpdateInfo != null && compareDartSdkVersions(sdkUpdateInfo.myVersion, currentSdkVersion) > 0) {
+        ApplicationManager.getApplication().invokeLater(
+          () -> notifySdkUpdateAvailable(project, currentSdkVersion, sdkUpdateInfo.myVersion, sdkUpdateInfo.myDownloadUrl),
+          ModalityState.nonModal(),
+          project.getDisposed()
+        );
       }
     });
   }

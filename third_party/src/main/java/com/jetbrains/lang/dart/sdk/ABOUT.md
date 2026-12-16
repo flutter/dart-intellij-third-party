@@ -29,8 +29,8 @@ SDK discovery and validation, SDK update checks, and the Dart settings page.
 - Persists settings in `PropertiesComponent`: known SDK paths, last update check, update channel,
   experimental LSP flag, and webdev port.
 - `DartSdkUpdateChecker` reads the latest `VERSION` file from `storage.googleapis.com/dart-archive`
-  and can show an update notification. `DartAnalysisServerService` triggers it through
-  `mayBeCheckForSdkUpdate`. Clicks on the notification's actions report action events with
+  and can show an update notification. `DartEditorListener` triggers it through
+  `mayBeCheckForSdkUpdate` (which resolves `DartSdk` off-EDT inside a pooled read action). Clicks on the notification's actions report action events with
   `place=DartSdkUpdateNotification` (see [analytics](../analytics/ABOUT.md)), never the SDK
   versions; `createSdkUpdateNotification` builds it and takes the actions as parameters, so
   tests open no web page or settings dialog.
