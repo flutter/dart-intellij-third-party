@@ -102,7 +102,8 @@ internal fun showServerMessageRequest(
   answer: (String?) -> Unit,
 ) {
   ApplicationManager.getApplication().invokeLater({
-    if (isModalContext()) {
+    // Without actions there is nothing to choose, and the dialog would have no button.
+    if (actionLabels.isNotEmpty() && isModalContext()) {
       val icon = when (messageType) {
         MessageType.ERROR -> Messages.getErrorIcon()
         MessageType.WARNING -> Messages.getWarningIcon()

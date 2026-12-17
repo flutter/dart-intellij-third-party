@@ -26,17 +26,27 @@ import com.intellij.refactoring.rename.RenameHandler
 import com.intellij.refactoring.rename.inplace.VariableInplaceRenameHandler
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor
+import com.jetbrains.lang.dart.sdk.DartConfigurable
+import com.jetbrains.lang.dart.sdk.DartSdk
 
 class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
 
+    private lateinit var sdk: DartSdk
+    private lateinit var originalSdkVersion: String
+
     override fun setUp() {
         super.setUp()
-        DartLspRename.enabledInTests = true
+        sdk = requireNotNull(DartSdk.getDartSdk(project))
+        originalSdkVersion = sdk.version
+        // The test SDK is older than DartAnalysisServerService.MIN_LSP_RENAME_SDK_VERSION.
+        setSdkVersion("3.14.0")
+        DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
     }
 
     override fun tearDown() {
         try {
-            DartLspRename.enabledInTests = null
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+            setSdkVersion(originalSdkVersion)
         }
         catch (e: Throwable) {
             addSuppressedException(e)
@@ -44,6 +54,10 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
         finally {
             super.tearDown()
         }
+    }
+
+    private fun setSdkVersion(version: String) {
+        DartSdk::class.java.getDeclaredField("myVersion").apply { isAccessible = true }.set(sdk, version)
     }
 
     private fun dataContext(element: PsiElement?): DataContext = SimpleDataContext.builder()
@@ -64,7 +78,7 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
 
         assertFalse(DartServerRenameHandler().isAvailableOnDataContext(context))
 
-        DartLspRename.enabledInTests = false
+        DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
         assertTrue(DartServerRenameHandler().isAvailableOnDataContext(context))
     }
 
@@ -82,7 +96,7 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testInplaceFlagsWhenLspRenameDisabled() {
-        DartLspRename.enabledInTests = false
+        DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
         myFixture.configureByText("a.dart", "void f() {\n  var lo<caret>cal = 1;\n  print(local);\n}\nvoid greet() {}\n")
         val provider = DartRefactoringSupportProvider()
         val local = requireNotNull(elementAtCaret())
@@ -97,10 +111,13 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
     fun testRenameCustomizerFollowsTheGate() {
         val descriptor = DartLspServerDescriptor(project)
         for (enabled in listOf(true, false, true)) {
-            DartLspRename.enabledInTests = enabled
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, enabled)
             val customizer = descriptor.lspCustomization.renameCustomizer
             if (enabled) assertInstanceOf(customizer, LspRenameSupport::class.java) else assertSame(LspRenameDisabled, customizer)
         }
+
+        setSdkVersion(originalSdkVersion)
+        assertSame(LspRenameDisabled, descriptor.lspCustomization.renameCustomizer)
     }
 
     fun testLspRenameRunsOnlyInDartFiles() {
@@ -122,7 +139,7 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
         assertNoOtherRenameHandler()
         withInplaceRename(false) { assertNoOtherRenameHandler() }
 
-        DartLspRename.enabledInTests = false
+        DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
         assertTrue(availableRenameHandlers().any { it is DartServerRenameHandler })
     }
 
@@ -130,7 +147,7 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
         myFixture.configureByText("a.dart", "void f() {\n  var lo<caret>cal = 1;\n  print(local);\n}\n")
         assertNoOtherRenameHandler()
 
-        DartLspRename.enabledInTests = false
+        DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
         assertTrue(availableRenameHandlers().any { it is VariableInplaceRenameHandler })
     }
 
@@ -158,30 +175,44 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
 
     fun testInplaceRenameEditsTheNameAtTheCaret() {
         myFixture.configureByText("a.dart", "class Gre<caret>eter {}\n")
-        myFixture.editor.settings.isPreselectRename = false
-
-        assertEquals("Grexeter", renameGreeterInPlace("x") {
-            assertEquals(9, myFixture.editor.caretModel.offset)
-            assertFalse(myFixture.editor.selectionModel.hasSelection())
-        })
+        withPreselectRename(false) {
+            assertEquals("Grexeter", renameGreeterInPlace("x") {
+                assertEquals(9, myFixture.editor.caretModel.offset)
+                assertFalse(myFixture.editor.selectionModel.hasSelection())
+            })
+        }
     }
 
     fun testInplaceRenameReplacesOnlyTheSelection() {
-        myFixture.configureByText("a.dart", "class Gr<selection>eet<caret></selection>er {}\n")
-        myFixture.editor.settings.isPreselectRename = false
-
-        assertEquals("Grxer", renameGreeterInPlace("x") {
-            assertEquals("eet", myFixture.editor.selectionModel.selectedText)
-        })
+        for (preselect in listOf(true, false)) {
+            myFixture.configureByText("a.dart", "class Gr<selection>eet<caret></selection>er {}\n")
+            withPreselectRename(preselect) {
+                assertEquals("Grxer", renameGreeterInPlace("x") {
+                    assertEquals("eet", myFixture.editor.selectionModel.selectedText)
+                })
+            }
+        }
     }
 
     fun testInplaceRenameReplacesTheNameWithPreselectOldName() {
         myFixture.configureByText("a.dart", "class Gre<caret>eter {}\n")
-        myFixture.editor.settings.isPreselectRename = true
+        withPreselectRename(true) {
+            assertEquals("Foo", renameGreeterInPlace("Foo") {
+                assertEquals("Greeter", myFixture.editor.selectionModel.selectedText)
+            })
+        }
+    }
 
-        assertEquals("Foo", renameGreeterInPlace("Foo") {
-            assertEquals("Greeter", myFixture.editor.selectionModel.selectedText)
-        })
+    private fun withPreselectRename(enabled: Boolean, action: () -> Unit) {
+        val settings = myFixture.editor.settings
+        val old = settings.isPreselectRename
+        settings.isPreselectRename = enabled
+        try {
+            action()
+        }
+        finally {
+            settings.isPreselectRename = old
+        }
     }
 
     fun testInputDialogRenamesInsideACommand() {
@@ -202,34 +233,12 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
         }
     }
 
-    fun testInputDialogTextsAtAnUnnamedConstructor() {
-        myFixture.configureByText("a.dart", "class Greeter {\n  Gre<caret>eter();\n}\n")
-        assertInputDialogTexts("Rename constructor", "Rename constructor and its usages to:")
-    }
-
-    fun testInputDialogTextsAtAnImport() {
-        myFixture.configureByText("a.dart", "imp<caret>ort 'dart:math';\n")
-        assertInputDialogTexts("Rename import prefix", "Rename import prefix and its usages to:")
-    }
-
-    fun testInputDialogTextsElsewhere() {
-        myFixture.configureByText("a.dart", "class Gre<caret>eter {}\n")
-        assertInputDialogTexts("Rename", "New name:")
-    }
-
-    private fun assertInputDialogTexts(title: String, label: String) {
-        val support = DartLspServerDescriptor(project).lspCustomization.renameCustomizer as LspRenameSupport
-        val offset = myFixture.editor.caretModel.offset
-        assertEquals(title, support.getInputDialogTitle(myFixture.file, offset))
-        assertEquals(label, support.getInputDialogLabel(myFixture.file, offset))
-    }
-
     private fun renameWithInputDialogAnswering(answer: String?, onRename: (String) -> Unit) {
         val old = TestDialogManager.setTestInputDialog(object : TestInputDialog {
             override fun show(message: String): String? = answer
         })
         try {
-            renameWithInputDialog(project, "Rename", "New name:", "", onRename)
+            renameWithInputDialog(project, "", onRename)
         }
         finally {
             TestDialogManager.setTestInputDialog(old)

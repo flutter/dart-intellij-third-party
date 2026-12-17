@@ -44,7 +44,7 @@ public final class DartServerRenameHandler implements RenameHandler, TitledHandl
 
     final Project project = editor.getProject();
     // The platform's LspRenameHandler takes over (DartLspServerDescriptor's renameCustomizer).
-    if (project != null && DartLspRename.INSTANCE.isEnabled(project)) return false;
+    if (project != null && DartAnalysisServerService.isLspRenameEnabled(project)) return false;
 
     final VirtualFile file = CommonDataKeys.VIRTUAL_FILE.getData(dataContext);
     if (!DartAnalysisServerService.isLocalAnalyzableFile(file)) return false;

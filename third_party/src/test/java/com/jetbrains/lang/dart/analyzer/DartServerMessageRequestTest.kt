@@ -31,7 +31,7 @@ class DartServerMessageRequestTest : DartCodeInsightFixtureTestCase() {
         }
     }
 
-    private fun show(isModalContext: Boolean) {
+    private fun show(isModalContext: Boolean, actions: List<String> = this.actions) {
         showServerMessageRequest(
             project, MessageType.WARNING, "Class 'Greeter' already declares method with name 'hello'.", actions,
             isModalContext = { isModalContext },
@@ -58,6 +58,18 @@ class DartServerMessageRequestTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testNonModalContextShowsNotification() {
+        val notification = showAsNotification { show(isModalContext = false) }
+
+        assertEquals(listOf("Rename Anyway", "Cancel"), notification.actions.map { it.templatePresentation.text })
+    }
+
+    fun testModalContextWithoutActionsShowsNotification() {
+        val notification = showAsNotification { show(isModalContext = true, actions = emptyList()) }
+
+        assertEmpty(notification.actions)
+    }
+
+    private fun showAsNotification(show: () -> Unit): Notification {
         TestDialogManager.setTestDialog { fail("No dialog expected"); 0 }
         val notifications = mutableListOf<Notification>()
         project.messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
@@ -66,12 +78,12 @@ class DartServerMessageRequestTest : DartCodeInsightFixtureTestCase() {
             }
         })
 
-        show(isModalContext = false)
+        show()
 
         val notification = notifications.single()
         assertEquals("Class 'Greeter' already declares method with name 'hello'.", notification.content)
-        assertEquals(listOf("Rename Anyway", "Cancel"), notification.actions.map { it.templatePresentation.text })
         assertEmpty(answers)
+        return notification
     }
 
     fun testNoChoiceIsSentWithoutAction() {
