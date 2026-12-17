@@ -44,8 +44,10 @@ val kotlinApiVersionForSinceBuild = mapOf(
     "261" to KotlinVersion.KOTLIN_2_3, // 2026.1 bundles 2.3.x
 )
 val pluginSinceBuild = providers.gradleProperty("pluginSinceBuild").get()
-val kotlinApiVersion = kotlinApiVersionForSinceBuild[pluginSinceBuild]
-    ?: error("No Kotlin API version for pluginSinceBuild=$pluginSinceBuild. Add the stdlib version bundled with that IDE to kotlinApiVersionForSinceBuild.")
+// Key on the branch so a full build number (for example 253.28294) also matches.
+val pluginSinceBranch = pluginSinceBuild.substringBefore('.')
+val kotlinApiVersion = kotlinApiVersionForSinceBuild[pluginSinceBranch]
+    ?: error("No Kotlin API version for pluginSinceBuild=$pluginSinceBuild (branch $pluginSinceBranch). Add the stdlib version bundled with that IDE to kotlinApiVersionForSinceBuild.")
 
 allprojects {
     tasks.withType<JavaCompile> {
