@@ -31,7 +31,7 @@ public class DartResolver implements ResolveCache.AbstractResolver<DartReference
 
   @Override
   public @Nullable List<? extends PsiElement> resolve(@NotNull DartReference reference, boolean incompleteCode) {
-    if (DartAnalysisServerService.isLspNavigationEnabled(reference.getProject())) {
+    if (!DartAnalysisServerService.isLegacyNavigationNeeded(reference.getProject())) {
       return null;
     }
     reference = replaceQualifiedReferenceWithLast(reference);

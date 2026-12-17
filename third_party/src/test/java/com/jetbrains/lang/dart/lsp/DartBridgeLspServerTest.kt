@@ -4083,10 +4083,26 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             withPinnedSdkVersion("3.15.0") {
                 val lspNavSubscriptions = latestSubscriptions()
                 assertFalse(
-                    "NAVIGATION should be omitted when LSP navigation and code actions are enabled",
+                    "NAVIGATION should be omitted when LSP navigation, code actions, and rename are enabled",
                     lspNavSubscriptions.has(AnalysisService.NAVIGATION),
                 )
                 assertTrue("OVERRIDES should still be subscribed", lspNavSubscriptions.has(AnalysisService.OVERRIDES))
+            }
+
+            withPinnedSdkVersion(DartAnalysisServerService.MIN_LSP_RENAME_SDK_VERSION) {
+                val renameBoundarySubscriptions = latestSubscriptions()
+                assertFalse(
+                    "NAVIGATION should be omitted once SDK reaches MIN_LSP_RENAME_SDK_VERSION",
+                    renameBoundarySubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+
+            withPinnedSdkVersion("3.14.0-200.0.dev") {
+                val renameGapSubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should remain subscribed while legacy local in-place rename is active",
+                    renameGapSubscriptions.has(AnalysisService.NAVIGATION),
+                )
             }
 
             withPinnedSdkVersion("3.14.0-100.0.dev") {

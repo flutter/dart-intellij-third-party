@@ -29,6 +29,7 @@ import com.jetbrains.lang.dart.util.DartTestUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Field;
 import java.util.List;
 
 public class DartServerResolverTest extends CodeInsightFixtureTestCase {
@@ -580,7 +581,7 @@ public class DartServerResolverTest extends CodeInsightFixtureTestCase {
              }""");
   }
 
-  public void testDisabledWhenLspNavigationEnabled() {
+  public void testDisabledWhenLegacyNavigationNotNeeded() throws Exception {
     myFixture.addFileToProject("other.dart", "void targetFn() {}");
     PsiFile file = myFixture.addFileToProject("file.dart", "import 'other.dart';\nvoid main() {\n  targetFn();\n}");
     myFixture.openFileInEditor(file.getVirtualFile());
@@ -603,15 +604,38 @@ public class DartServerResolverTest extends CodeInsightFixtureTestCase {
     assertNotNull(fileRef.resolve());
     assertNotNull(callRef.resolve());
 
+    DartSdk sdk = DartSdk.getDartSdk(getProject());
+    assertNotNull(sdk);
+    String originalSdkVersion = sdk.getVersion();
+    // DartSdk has no version setter; matches DartLspRenameHandlersTest / DartBridgeLspServerTest.
+    Field sdkVersionField = DartSdk.class.getDeclaredField("myVersion");
+    sdkVersionField.setAccessible(true);
+
     DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
     ResolveCache.getInstance(getProject()).clearCache(true);
     try {
-      assertTrue(DartAnalysisServerService.isLspNavigationEnabled(getProject()));
+      assertFalse(DartAnalysisServerService.isLegacyNavigationNeeded(getProject()));
       // DartFileReference resolves locally (#868) and stays enabled for file-level Find Usages.
+      assertNotNull(fileRef.resolve());
+      assertNull(callRef.resolve());
+
+      // Keep DartResolver active between MIN_LSP_NAVIGATION_SDK_VERSION and MIN_LSP_RENAME_SDK_VERSION
+      // so legacy local in-place rename (which uses DartReferenceImpl.isReferenceTo -> resolve()) still works.
+      sdkVersionField.set(sdk, "3.14.0-200.0.dev");
+      ResolveCache.getInstance(getProject()).clearCache(true);
+      assertTrue(DartAnalysisServerService.isLspNavigationEnabled(getProject()));
+      assertFalse(DartAnalysisServerService.isLspRenameEnabled(getProject()));
+      assertTrue(DartAnalysisServerService.isLegacyNavigationNeeded(getProject()));
+      assertNotNull(callRef.resolve());
+
+      sdkVersionField.set(sdk, DartAnalysisServerService.MIN_LSP_RENAME_SDK_VERSION);
+      ResolveCache.getInstance(getProject()).clearCache(true);
+      assertFalse(DartAnalysisServerService.isLegacyNavigationNeeded(getProject()));
       assertNotNull(fileRef.resolve());
       assertNull(callRef.resolve());
     }
     finally {
+      sdkVersionField.set(sdk, originalSdkVersion);
       DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), false);
       ResolveCache.getInstance(getProject()).clearCache(true);
     }

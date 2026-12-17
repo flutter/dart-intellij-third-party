@@ -380,7 +380,7 @@ public final class DartServerData {
     // for them never shows up.
     return isErrorInfoUpToDate(fileInfo) &&
            (DartAnalysisServerService.isLspHighlightingActive(project) || myHighlightData.get(fileInfo) != null) &&
-           (!DartAnalysisServerService.isLegacyNavigationSubscriptionNeeded(project) || myNavigationData.get(fileInfo) != null) &&
+           (!DartAnalysisServerService.isLegacyNavigationNeeded(project) || myNavigationData.get(fileInfo) != null) &&
            myOverrideData.get(fileInfo) != null &&
            myImplementedClassData.get(fileInfo) != null &&
            myImplementedMemberData.get(fileInfo) != null &&
