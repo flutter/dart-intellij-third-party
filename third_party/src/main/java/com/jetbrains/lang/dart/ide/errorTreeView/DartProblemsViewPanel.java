@@ -62,6 +62,7 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
   public static final String OPEN_DOCUMENTATION_ACTION_ID = ID_PREFIX + ".openDocumentation";
   public static final String OPEN_SERVER_SETTINGS_ACTION_ID = ID_PREFIX + ".openServerSettings";
   public static final String APPLY_FIX_ACTION_ID = ID_PREFIX + ".applyFix";
+  public static final String GROUP_BY_SEVERITY_ACTION_ID = ID_PREFIX + ".groupBySeverity";
 
   private static final LayeredIcon DART_ERRORS_ICON;
   private static final LayeredIcon DART_WARNINGS_ICON;
@@ -319,6 +320,7 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
       public void setSelected(@NotNull AnActionEvent e, boolean groupBySeverity) {
         myPresentationHelper.setGroupBySeverity(groupBySeverity);
         fireGroupingOrFilterChanged();
+        Analytics.report(AnalyticsData.forAction(GROUP_BY_SEVERITY_ACTION_ID, e));
       }
     };
 

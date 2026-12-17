@@ -1,9 +1,28 @@
 ## Unreleased
 
 ### Added
+
+### Changed
+- Updating Dart imports when renaming or moving files and directories via LSP (`workspace/willRenameFiles`) is now enabled for all users, including directory moves and multi-file moves (#865)
+- Migrating server lifecycle actions (`Restart Dart Analysis Server`, `Reanalyze Dart Sources`, and cache invalidation) to LSP (`dart/reanalyze` requires Dart SDK 3.14.0-252.0.dev or newer) (#830)
+- Go to Implementation uses JetBrains' upstream LSP navigation when experimental LSP features are enabled; disabling the flag preserves legacy implementation navigation. Gutter navigation and Method Hierarchy are unchanged (#907)
+
+### Removed
+
+### Fixed
+- Starting the Dart Tooling Daemon and DevTools without the Dart SDK directory as their working directory (they now inherit the IDE's, like the analysis server), so that on Windows the SDK can be replaced while the IDE is open (`flutter upgrade` failed with `Rename-Item ... being used by another process`, flutter/flutter-intellij#7668) (#922)
+- Strip dead `<a href='open.dart.analysis'>` markup from pre-run analysis error notifications (#883)
+- Preserving closing delimiters (`)`, `]`, `}`, quotes) when accepting LSP code completion with `Tab` (#874)
+- Avoid `NoClassDefFoundError` for `XLineBreakpointTypeBase` on IntelliJ IDEA 2026.3+ by declaring required `platform`, `lang`, and `xdebugger` module dependencies in `plugin.xml` (fixes #885) (#890)
+- Avoid `ClassNotFoundException` in `DartSdkUpdateChecker` on IntelliJ IDEA 2026.3+ by using a plugin-owned `Dart SDK Update` notification group instead of internal `UpdateChecker` (fixes #902) (#891)
+- Experimental LSP formatting uses the Dart IDE line length when `analysis_options.yaml` does not set `formatter.page_width` (#918)
+
+## 512.0.0
+
+### Added
 - Parameter info (signature help) implemented with JetBrains LSP (experimental feature) (#819)
 - Whole-document and selection formatting via JetBrains LSP (experimental feature) (#689)
-- Syntax highlighting implemented with JetBrains LSP semantic tokens (experimental feature; requires Dart SDK 3.15.0-67.0.dev or newer) (#401)
+- Syntax highlighting implemented with JetBrains LSP semantic tokens (experimental feature; requires Dart SDK 3.15.0-67.0.dev or newer) (#640)
 - Optimizing imports via LSP, also on save, before commit and in Reformat Code (experimental feature; requires Dart SDK 3.14.0-137.0.dev or newer) (#719)
 - Renaming Dart symbols in place via JetBrains LSP, without a preview (experimental feature; requires Dart SDK 3.14.0-252.0.dev or newer) (#765)
 
@@ -12,24 +31,28 @@
 - Routing "Reformat Code with 'dart format'" (`Dart.DartStyle`) through LSP formatting via `ReformatCodeProcessor` when experimental LSP features are enabled (#850)
 - Call Hierarchy navigation via LSP is now enabled for all users (#846)
 - Decoupling Analyzer Diagnostics action from legacy DartAnalysisServerService (#805)
-- Routing `dart/textDocument/publishClosingLabels` notifications through custom `Lsp4jClient` (#748)
+- Routing `dart/textDocument/publishClosingLabels` notifications through custom `Lsp4jClient` (#804)
 - Go to Super uses JetBrains LSP when experimental LSP features are enabled, navigating to the server's single effective target. Go to Implementation, gutter navigation and Method Hierarchy are unchanged (#821)
 
 ### Removed
+- Legacy Dart Analysis Server execution context and URI mapping during debugging (#766)
 - Legacy `execution.getSuggestions` runtime completion call in debugger expression fragments, which has returned empty results from the Dart Analysis Server since 2018 (#818)
 - Per-request `dart.legacy_assist` and `dart.legacy_fix` analytics latency events, which fired on every legacy quick assist and quick fix availability check (caret moves, edits, selection changes) rather than when one was applied. Applied assists and fixes are still reported (#793)
 
 ### Fixed
+- Avoid `SocketException: Socket closed` IDE internal error when stopping the LSP bridge or toggling experimental LSP features (fixes #839, #840) (#851)
+- Avoid IDE internal errors on startup when opening projects with Dart SDKs older than 3.4 or when the Dart Tooling Daemon fails to start (#841)
 - Avoid a session without the Dart Tooling Daemon (and so without DevTools, Widget Preview and IDE analytics) for projects just created with the new-project wizard, or whose Dart SDK is configured after they open (#870)
 - Avoid empty code completion for a whole session when the analysis server connected before the IDE started listening (fixes #857) (#859)
 - Avoid showing whole-file LSP source actions (Sort Members, Organize Imports, Fix All) in the Alt+Enter intention menu (#838)
+- Prevent obsolete validation responses from overriding the latest result in legacy Dart refactorings (#871)
 - Avoid `IllegalStateException` in `DartNamedElementImpl.getId()` on `new` constructor declarations (#815)
 - Prevent DartProblemsView from dropping diagnostics when the tool window has not been opened yet, and decouple problem tracking from DartAnalysisServerService (#785)
 - Avoid empty code completion lists when a third-party `DartCompletionExtension` throws an error (#814)
-- Support icon for typedef and type alias in Structure View and code completion (#660)
+- Support icon for typedef and type alias in Structure View and code completion (#787)
 - Avoid read-access error when invoking Type Hierarchy, Method Hierarchy, Go to Super Method, or Go to Implementation(s) in IntelliJ 2026.1+ (#780)
 - Avoid a trailing newline in the Dart SDK version, which leaked into analytics (`sdkVersion`), Settings, editor notifications, crash reports, and logs (#790)
-- Avoid sticky lines error on incomplete declarations when experimental LSP is enabled (#734)
+- Avoid sticky lines error on incomplete declarations when experimental LSP is enabled (#783)
 - Preserving the `///` prefix on every line when pasting multi-line text into a Dart doc comment (#762)
 - Avoid IDE internal errors from read-access threading assertions in Dart console links and when starting the Dart web server (#771)
 - Auto-selecting the current editor element in the Structure view when navigating across files (#800)

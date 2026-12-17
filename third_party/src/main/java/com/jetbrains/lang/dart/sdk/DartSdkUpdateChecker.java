@@ -8,18 +8,21 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.notification.NotificationType;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationGroupManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.updateSettings.impl.UpdateChecker;
 import com.intellij.openapi.util.Couple;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.io.HttpRequests;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.flutter.FlutterUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +39,15 @@ public final class DartSdkUpdateChecker {
 
   private static final String DART_LAST_SDK_CHECK_KEY = "DART_LAST_SDK_CHECK_KEY";
   private static final long CHECK_INTERVAL = TimeUnit.DAYS.toMillis(1);
+
+  @VisibleForTesting
+  static final String NOTIFICATION_GROUP_ID = "Dart SDK Update";
+  @VisibleForTesting
+  static final String NOTIFICATION_DISPLAY_ID = "dart.sdk.update.available";
+
+  /** The analytics place of clicks on the actions of the "Dart SDK update available" notification. */
+  @VisibleForTesting
+  static final String PLACE = "DartSdkUpdateNotification";
 
   private static final Pattern SEMANTIC_VERSION_PATTERN = Pattern.compile("(\\d+\\.\\d+\\.\\d+)([0-9A-Za-z\\-+.]*)");
 
@@ -131,26 +143,49 @@ public final class DartSdkUpdateChecker {
     return null;
   }
 
-  private static void notifySdkUpdateAvailable(final @NotNull Project project,
-                                               final @NotNull String currentSdkVersion,
-                                               final @NotNull String availableSdkVersion,
-                                               final @NotNull String downloadUrl) {
+  @VisibleForTesting
+  static void notifySdkUpdateAvailable(final @NotNull Project project,
+                                       final @NotNull String currentSdkVersion,
+                                       final @NotNull String availableSdkVersion,
+                                       final @NotNull String downloadUrl) {
+    createSdkUpdateNotification(project, currentSdkVersion, availableSdkVersion,
+                                () -> BrowserUtil.browse(downloadUrl), () -> DartConfigurable.openDartSettings(project))
+      .notify(project);
+  }
+
+  /**
+   * The "Dart SDK update available" notification. Clicks on its actions report action events with this notification as their place:
+   * never the SDK versions.
+   *
+   * @param downloadSdk  opens the SDK download page.
+   * @param openSettings opens the Dart settings page.
+   */
+  @VisibleForTesting
+  static @NotNull Notification createSdkUpdateNotification(final @NotNull Project project,
+                                                           final @NotNull String currentSdkVersion,
+                                                           final @NotNull String availableSdkVersion,
+                                                           final @NotNull Runnable downloadSdk,
+                                                           final @NotNull Runnable openSettings) {
     final String title = DartBundle.message("dart.sdk.update.title");
     final String message = DartBundle.message("new.dart.sdk.available.for.download..notification", availableSdkVersion, currentSdkVersion);
 
-    final Notification notification = UpdateChecker.getNotificationGroup().createNotification(title, message, NotificationType.INFORMATION)
-      .setDisplayId("dart.sdk.update.available");
+    final Notification notification = NotificationGroupManager.getInstance()
+      .getNotificationGroup(NOTIFICATION_GROUP_ID)
+      .createNotification(title, message, NotificationType.INFORMATION)
+      .setDisplayId(NOTIFICATION_DISPLAY_ID);
 
     notification.addAction(NotificationAction.createSimple(DartBundle.message("download.dart.sdk"),()-> {
+      DartSettingsAnalyticsService.reportClickWhenUsable(project, AnalyticsConstants.DOWNLOAD_DART_SDK_ID, PLACE);
       notification.expire();
-      BrowserUtil.browse(downloadUrl);
+      downloadSdk.run();
     }));
 
     notification.addAction(NotificationAction.createSimple(DartBundle.message("open.dart.settings"), ()-> {
+      DartSettingsAnalyticsService.reportClickWhenUsable(project, AnalyticsConstants.OPEN_DART_SETTINGS_ID, PLACE);
       notification.expire();
-      DartConfigurable.openDartSettings(project);
+      openSettings.run();
     }));
-    notification.notify(project);
+    return notification;
   }
 
   private static @Nullable SdkUpdateInfo getSdkUpdateInfo(final @NotNull String updateCheckUrl, final @NotNull String sdkDownloadUrl) {

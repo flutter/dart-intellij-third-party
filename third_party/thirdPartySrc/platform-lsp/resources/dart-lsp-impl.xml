@@ -51,6 +51,9 @@
     <psi.implicitReferenceProvider
                                    implementation="com.intellij.platform.dartlsp.impl.features.navigation.LspDocumentLinkReferenceProvider"/>
     <lang.symbolTypeProvider implementation="com.intellij.platform.dartlsp.impl.features.navigation.LspSymbolTypeProvider"/>
+    <!-- IJPL-189562 (67f5675e): remove this backport after the upstream sync includes it. -->
+    <pom.declarationSearcher implementation="com.intellij.platform.dartlsp.impl.features.navigation.LspImplementationDeclarationSearcher"/>
+    <definitionsScopedSearch implementation="com.intellij.platform.dartlsp.impl.features.navigation.LspDefinitionsScopedSearcher"/>
     <uiDataRule implementation="com.intellij.platform.dartlsp.impl.features.usages.LspSearchTargetsRule"/>
     <searcher forClass="com.intellij.find.usages.api.UsageSearchParameters"
               implementationClass="com.intellij.platform.dartlsp.impl.features.usages.LspUsageSearcher"/>
@@ -88,6 +91,8 @@
                                 order="last"/>
 
     <renameHandler implementation="com.intellij.platform.dartlsp.impl.features.rename.LspRenameHandler" order="last"/>
+    <renamePsiElementProcessor implementation="com.intellij.platform.dartlsp.impl.platformListeners.LspRenameEventDataFallback" order="last"/>
+    <moveFileHandler implementation="com.intellij.platform.dartlsp.impl.platformListeners.LspMoveEventDataFallback" order="last"/>
 
     <!--@formatter:off-->
     <intentionAction> <className>com.intellij.platform.dartlsp.impl.features.intention.LspIntention0</className>  <bundleName>messages.DartLspBundle</bundleName> <categoryKey>intention.group.name</categoryKey> <descriptionDirectoryName>DartLspIntention</descriptionDirectoryName> <language/> </intentionAction>
@@ -111,6 +116,8 @@
   <projectListeners>
     <listener topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"
               class="com.intellij.platform.dartlsp.impl.platformListeners.LspFileEditorManagerListener"/>
+    <listener topic="com.intellij.refactoring.listeners.RefactoringEventListener"
+              class="com.intellij.platform.dartlsp.impl.platformListeners.LspRefactoringEventListener"/>
   </projectListeners>
 
   <applicationListeners>

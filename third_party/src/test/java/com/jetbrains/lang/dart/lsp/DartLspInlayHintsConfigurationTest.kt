@@ -27,12 +27,7 @@ class DartLspInlayHintsConfigurationTest : DartCodeInsightFixtureTestCase() {
 
     private fun settings(): DeclarativeInlayHintsSettings = DeclarativeInlayHintsSettings.getInstance()
 
-    private fun inlayHints(): JsonObject {
-        val dartSection = DartLspInlayHintsConfiguration.buildDartSection()
-        return requireNotNull(dartSection.getAsJsonObject(DartLspInlayHintsConfiguration.INLAY_HINTS_KEY)) {
-            "The 'dart' configuration section should contain an 'inlayHints' object, was: $dartSection"
-        }
-    }
+    private fun inlayHints(): JsonObject = DartLspInlayHintsConfiguration.buildInlayHints()
 
     private fun assertTypeCategory(key: String, expected: Boolean) {
         val category = requireNotNull(inlayHints().getAsJsonObject(key)) {
@@ -120,7 +115,7 @@ class DartLspInlayHintsConfigurationTest : DartCodeInsightFixtureTestCase() {
         assertParameterNames("none")
     }
 
-    fun testBothParentsOnProducesTheFullSection() {
+    fun testBothParentsOnProducesAllHintCategories() {
         settings().setProviderEnabled(DartParameterNamesInlayHintsProvider.PROVIDER_ID, true)
         settings().setProviderEnabled(DartTypesInlayHintsProvider.PROVIDER_ID, true)
 
@@ -132,10 +127,7 @@ class DartLspInlayHintsConfigurationTest : DartCodeInsightFixtureTestCase() {
         assertTypeCategory(DartLspInlayHintsConfiguration.DOT_SHORTHAND_TYPES_KEY, true)
     }
 
-    fun testSectionContainsExactlyTheServerSideKeys() {
-        // The only place that spells the wire format out; everything else goes through the
-        // constants, so a typo in one of them has to fail here.
-        assertEquals(setOf("inlayHints"), DartLspInlayHintsConfiguration.buildDartSection().keySet())
+    fun testInlayHintsContainsExactlyTheServerSideKeys() {
         assertEquals(
             setOf(
                 "parameterNames",

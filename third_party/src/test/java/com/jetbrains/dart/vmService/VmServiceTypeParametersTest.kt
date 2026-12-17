@@ -7,13 +7,10 @@
 package com.jetbrains.dart.vmService
 
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.VmService
-import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.VmServiceListener
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.consumer.GetAllocationProfileConsumer
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.consumer.GetInstancesConsumer
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.consumer.GetObjectConsumer
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.AllocationProfile
-import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.Event
-import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.EventKind
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.InstanceSet
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.Obj
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.RPCError
@@ -26,7 +23,6 @@ import java.util.concurrent.atomic.AtomicReference
 class VmServiceTypeParametersTest : VmServiceIntegrationTestBase() {
 
   private companion object {
-    const val RESPONSE_TIMEOUT_SECONDS = 5
     const val TYPE_PARAMETERS_SEARCH_TIMEOUT_SECONDS = 10
   }
 
@@ -78,39 +74,6 @@ class VmServiceTypeParametersTest : VmServiceIntegrationTestBase() {
       "The live VM should expose a @TypeParameters reference within " +
       "${TYPE_PARAMETERS_SEARCH_TIMEOUT_SECONDS}s$failure"
     )
-  }
-
-  private fun awaitPauseExit(service: VmService, isolateId: String) {
-    val pauseExit = CountDownLatch(1)
-    val connectionFailure = AtomicReference<String>()
-    val listener = object : VmServiceListener {
-      override fun connectionOpened() = Unit
-
-      override fun received(streamId: String, event: Event) {
-        if (streamId == VmService.DEBUG_STREAM_ID &&
-            event.isolate?.id == isolateId &&
-            event.kind == EventKind.PauseExit) {
-          pauseExit.countDown()
-        }
-      }
-
-      override fun connectionClosed() {
-        connectionFailure.set("VM service connection closed before the workload paused at exit")
-        pauseExit.countDown()
-      }
-    }
-
-    service.addVmServiceListener(listener)
-    try {
-      awaitDebugStreamSubscription(service)
-      if (awaitIsolate(service, isolateId).pauseEvent.kind != EventKind.PauseExit) {
-        waitForLatch("The workload should pause at exit", pauseExit, RESPONSE_TIMEOUT_SECONDS)
-      }
-      val failure = connectionFailure.get()
-      if (failure != null) fail(failure)
-    } finally {
-      service.removeVmServiceListener(listener)
-    }
   }
 
   private fun awaitAllocationProfile(service: VmService, isolateId: String): AllocationProfile {

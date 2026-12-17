@@ -41,6 +41,41 @@ public class Instance extends Obj {
     return new InstanceRef(obj);
   }
 
+  /** The callback of a Finalizer, if present. */
+  public InstanceRef getCallback() {
+    return optionalInstanceRef("callback");
+  }
+
+  /** The callback address of a NativeFinalizer, if present. */
+  public InstanceRef getCallbackAddress() {
+    return optionalInstanceRef("callbackAddress");
+  }
+
+  /** The set of entries registered with a Finalizer or NativeFinalizer, if present. */
+  public InstanceRef getAllEntries() {
+    return optionalInstanceRef("allEntries");
+  }
+
+  /** The value watched by a FinalizerEntry, if present. */
+  public InstanceRef getValue() {
+    return optionalInstanceRef("value");
+  }
+
+  /** The token passed to the finalizer callback for a FinalizerEntry, if present. */
+  public InstanceRef getToken() {
+    return optionalInstanceRef("token");
+  }
+
+  /** The detach key of a FinalizerEntry, if present. */
+  public InstanceRef getDetach() {
+    return optionalInstanceRef("detach");
+  }
+
+  private InstanceRef optionalInstanceRef(String field) {
+    JsonObject ref = json.getAsJsonObject(field);
+    return ref == null ? null : new InstanceRef(ref);
+  }
+
   /**
    * The elements of a Map instance.
    *

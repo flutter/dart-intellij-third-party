@@ -5,6 +5,8 @@ Thanks for your contribution! Please replace this text with:
 - a description of how to manually verify the change is working (or detect that it's not working)
 - screenshots/gif if relevant
 
+If this is LSP migration work, start the title with `[lsp]`.
+
 ---
 
 Review the contribution guidelines below:

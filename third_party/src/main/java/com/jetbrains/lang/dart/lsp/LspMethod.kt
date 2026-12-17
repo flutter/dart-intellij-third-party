@@ -21,6 +21,7 @@ enum class LspMethod(
     FORMATTING("textDocument/formatting", isExperimental = true, presentableName = "formatting"),
     RANGE_FORMATTING("textDocument/rangeFormatting", isExperimental = true),
     HOVER("textDocument/hover", isExperimental = false),
+    IMPLEMENTATION("textDocument/implementation", isExperimental = true, presentableName = "implementation navigation"),
     PUBLISH_DIAGNOSTICS("textDocument/publishDiagnostics", isExperimental = true, presentableName = "errors and warnings"),
     INITIALIZE("initialize"),
     // Not gated by the experimental LSP flag because there is no fallback in legacy mode.
@@ -33,7 +34,11 @@ enum class LspMethod(
     REFERENCES("textDocument/references", isExperimental = true, presentableName = "references"),
     RENAME("textDocument/rename", isExperimental = true, presentableName = "rename"),
     DOCUMENT_SYMBOL("textDocument/documentSymbol", isExperimental = true, presentableName = "document symbols"),
-    SIGNATURE_HELP("textDocument/signatureHelp", isExperimental = true, presentableName = "signature help");
+    SIGNATURE_HELP("textDocument/signatureHelp", isExperimental = true, presentableName = "signature help"),
+    // Not gated by the experimental LSP flag because it is an internal server lifecycle command.
+    REANALYZE("dart/reanalyze", isExperimental = false),
+    // Not gated by the experimental LSP flag because there is no workspace/willRenameFiles equivalent in legacy mode.
+    WILL_RENAME_FILES("workspace/willRenameFiles", isExperimental = false);
 
     companion object {
         fun fromMethod(method: String): LspMethod? = entries.find { it.method == method }
