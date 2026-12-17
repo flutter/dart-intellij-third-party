@@ -17,6 +17,7 @@ import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.ide.errorTreeView.DartProblemsView
 import org.dartlang.analysis.server.protocol.AnalysisError
 import org.dartlang.analysis.server.protocol.Location
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -104,28 +105,32 @@ class DartNodeDecoratorTest : BasePlatformTestCase() {
     Project::class.java.classLoader,
     arrayOf(Project::class.java),
   ) { _, method, args ->
-    when (method.name) {
-      "getService" -> {
-        val serviceClass = args?.getOrNull(0) as? Class<*>
-        if (serviceClass == DartAnalysisServerService::class.java) {
-          onDasRequested()
-        } else if (serviceClass == DartProblemsView::class.java) {
-          onProblemsViewGetService()
-        }
-        method.invoke(project, *(args ?: emptyArray()))
-      }
-      "getServiceIfCreated" -> {
-        val serviceClass = args?.getOrNull(0) as? Class<*>
-        when (serviceClass) {
-          DartAnalysisServerService::class.java -> {
+    try {
+      when (method.name) {
+        "getService" -> {
+          val serviceClass = args?.getOrNull(0) as? Class<*>
+          if (serviceClass == DartAnalysisServerService::class.java) {
             onDasRequested()
-            null
+          } else if (serviceClass == DartProblemsView::class.java) {
+            onProblemsViewGetService()
           }
-          DartProblemsView::class.java -> problemsViewIfCreated
-          else -> method.invoke(project, *(args ?: emptyArray()))
+          method.invoke(project, *(args ?: emptyArray()))
         }
+        "getServiceIfCreated" -> {
+          val serviceClass = args?.getOrNull(0) as? Class<*>
+          when (serviceClass) {
+            DartAnalysisServerService::class.java -> {
+              onDasRequested()
+              null
+            }
+            DartProblemsView::class.java -> problemsViewIfCreated
+            else -> method.invoke(project, *(args ?: emptyArray()))
+          }
+        }
+        else -> method.invoke(project, *(args ?: emptyArray()))
       }
-      else -> method.invoke(project, *(args ?: emptyArray()))
+    } catch (e: InvocationTargetException) {
+      throw e.targetException
     }
   } as Project
 
