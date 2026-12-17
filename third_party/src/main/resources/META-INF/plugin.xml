@@ -342,6 +342,9 @@
     <listener class="com.jetbrains.lang.dart.DartWorkspaceModelChangeListener" topic="com.intellij.platform.backend.workspace.WorkspaceModelChangeListener"/>
     <listener class="com.jetbrains.lang.dart.ide.errorTreeView.DartAnalysisToolWindowFactory$DartToolWindowManagerListener"
               topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener"/>
+    <!-- Reports uses of the Dart live templates (analytics). -->
+    <listener class="com.jetbrains.lang.dart.ide.template.DartLiveTemplateListener"
+              topic="com.intellij.codeInsight.template.TemplateManagerListener"/>
   </projectListeners>
 
   <actions>
