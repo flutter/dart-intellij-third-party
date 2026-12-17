@@ -19,6 +19,8 @@ integration live in subpackages.
 - `DartConsoleFilterProvider`, `DartConsoleFilter`,
   `DartRelativePathsConsoleFilter`, `DartPositionInfo`: turn stack-trace
   locations in the console into links.
+- `DartConsoleLinks` (package-private): the file link that both filters
+  add, which reports an analytics event when it is followed.
 - `DartExecutionHelper`: shows and clears analysis-issue notifications at
   launch time and computes the scope of files that can affect execution.
 - `actions/DartPopFrameAction`: the debugger "Drop Frame" action.
@@ -40,6 +42,19 @@ integration live in subpackages.
 - `DartRunner.canRun` accepts only the Debug executor. Plain "Run" uses each
   configuration's own state.
 - Configuration types and producers are registered in `META-INF/plugin.xml`.
+- `DartConsoleFilterProvider` adds `DartConsoleFilter` to every console that
+  uses the predefined filters: other plugins' consoles and the Flutter run
+  console among them, and the Terminal (read from the 2026.1 platform, not
+  run). The Dart run and test consoles turn the predefined filters off and
+  add their own `DartConsoleFilter` and `DartRelativePathsConsoleFilter`;
+  the pub console adds both on top of the provider's, and the Dart Webdev
+  Server console adds both too; the webdev run console adds only
+  `DartRelativePathsConsoleFilter`.
+- Following a file link that either filter added reports an action event
+  with `place=DartConsole` and `id=Dart.console.openFile` (see
+  [analytics](../../analytics/ABOUT.md)): never the path or the line of
+  output. The link is a subclass of the platform's `OpenFileHyperlinkInfo`,
+  so the platform treats it as before. The VM service link reports nothing.
 
 ## Side Effects
 
@@ -49,4 +64,5 @@ integration live in subpackages.
 ## Verification
 
 - `com.jetbrains.lang.dart.ide.runner.DartConsoleFilterTest`
+- `com.jetbrains.lang.dart.ide.runner.DartConsoleLinkAnalyticsTest`
 - See the subpackage ABOUT files for debugger and test-runner coverage.
