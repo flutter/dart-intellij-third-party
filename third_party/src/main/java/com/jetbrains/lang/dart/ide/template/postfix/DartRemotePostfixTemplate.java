@@ -23,9 +23,6 @@ import org.jetbrains.annotations.VisibleForTesting;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 
@@ -43,23 +40,45 @@ public class DartRemotePostfixTemplate extends PostfixTemplate {
   /** What a template's name is appended to for the event's id. */
   private static final String ID_PREFIX = "Dart.postfixTemplate.";
 
-  /** What a template that isn't in {@link #REPORTED_NAMES} is reported as. */
+  /** What a template that isn't a {@link ReportedTemplate} is reported as. */
   private static final String OTHER = "other";
 
   /**
-   * The names that the analysis server's templates are reported by, by the keys the server gives them: {@code .if} is reported as
-   * {@code if}, and {@code !}, which has no name of its own, as {@code bang}.
+   * The analysis server's templates that are reported by name: the name each is reported by, and the key that the server gives
+   * it. A template that the server adds must be added here to be reported by name.
    */
-  private static final Map<String, String> REPORTED_NAMES = reportedNames();
+  private enum ReportedTemplate {
+    ASSERT("assert"),
+    ELSE("else"),
+    FOR("for"),
+    FORI("fori"),
+    IF("if"),
+    ITER("iter"),
+    NN("nn"),
+    NOT("not"),
+    NOTNULL("notnull"),
+    NULL("null"),
+    PAR("par"),
+    RETURN("return"),
+    SWITCH("switch"),
+    TRY("try"),
+    TRYON("tryon"),
+    WHILE("while"),
+    /** The {@code !} template, which has no name of its own. */
+    BANG("bang", "!");
 
-  private static @NotNull Map<String, String> reportedNames() {
-    final Map<String, String> names = new HashMap<>();
-    for (String name : List.of("assert", "else", "for", "fori", "if", "iter", "nn", "not", "notnull", "null", "par", "return", "switch",
-                               "try", "tryon", "while")) {
-      names.put("." + name, name);
+    private final @NotNull String myAnalyticsName;
+    private final @NotNull String myServerKey;
+
+    /** A template whose server key is its name after a dot: {@code .if} for {@code if}. */
+    ReportedTemplate(@NotNull String name) {
+      this(name, "." + name);
     }
-    names.put("!", "bang");
-    return Map.copyOf(names);
+
+    ReportedTemplate(@NotNull String analyticsName, @NotNull String serverKey) {
+      myAnalyticsName = analyticsName;
+      myServerKey = serverKey;
+    }
   }
 
   protected DartRemotePostfixTemplate(PostfixTemplateDescriptor template) {
@@ -162,7 +181,10 @@ public class DartRemotePostfixTemplate extends PostfixTemplate {
    */
   @VisibleForTesting
   public static @NotNull String analyticsIdFor(@NotNull String key) {
-    return ID_PREFIX + REPORTED_NAMES.getOrDefault(key, OTHER);
+    for (ReportedTemplate template : ReportedTemplate.values()) {
+      if (template.myServerKey.equals(key)) return ID_PREFIX + template.myAnalyticsName;
+    }
+    return ID_PREFIX + OTHER;
   }
 }
 
