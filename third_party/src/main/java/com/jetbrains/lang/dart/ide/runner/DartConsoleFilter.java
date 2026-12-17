@@ -3,7 +3,6 @@ package com.jetbrains.lang.dart.ide.runner;
 
 import com.intellij.execution.filters.Filter;
 import com.intellij.execution.filters.HyperlinkInfo;
-import com.intellij.execution.filters.OpenFileHyperlinkInfo;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
@@ -91,7 +90,7 @@ public class DartConsoleFilter implements Filter {
       if (file != null && !file.isDirectory()) {
         final int highlightStartOffset = entireLength - line.length() + info.highlightingStartIndex;
         final int highlightEndOffset = entireLength - line.length() + info.highlightingEndIndex;
-        return new Result(highlightStartOffset, highlightEndOffset, new OpenFileHyperlinkInfo(myProject, file, info.line, info.column));
+        return new Result(highlightStartOffset, highlightEndOffset, DartConsoleLinks.openFile(myProject, file, info.line, info.column));
       }
 
       return null;
@@ -119,6 +118,8 @@ public class DartConsoleFilter implements Filter {
     return null;
   }
 
+  // Following this link isn't reported to analytics, unlike the file links (see DartConsoleLinks). It is rarely there to follow:
+  // the URL is only linked when nothing follows its port, and current SDKs print a path after it.
   private static class ObservatoryHyperlinkInfo implements HyperlinkInfo {
     private final String myUrl;
 

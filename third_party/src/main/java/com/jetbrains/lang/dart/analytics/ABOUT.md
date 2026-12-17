@@ -144,6 +144,24 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     refactoring that has problems.
   - `DartWebdevNotification`: the notification that the webdev server's output has errors or
     warnings. `Dart.webdev.open` is a click on "Open Dart Webdev Server".
+- Following a file link in a console reports an action event with `place=DartConsole` and
+  `id=Dart.console.openFile`, from `DartConsoleLinks` in [runner](../ide/runner/ABOUT.md): the
+  links that `DartConsoleFilter` (`file:`, `dart:` and `package:` references) and
+  `DartRelativePathsConsoleFilter` (paths relative to the working directory) add. One id for
+  all of them. Never the path or the line of output.
+  - The event is reported before the file is opened, so it counts even if that then fails
+    (the file is gone, say). A link is followed by a click, or from the keyboard.
+  - `DartConsoleFilter` is on most consoles of a project, not only the Dart ones (see
+    [runner](../ide/runner/ABOUT.md)): the Flutter plugin's run and test consoles have it, and
+    so do other plugins' consoles and the Terminal (read from the 2026.1 platform, not run).
+    So the events also come from Flutter projects, and this isn't a Dart-only signal. The
+    Flutter plugin reports the links of its own filter separately (`place=FlutterConsole`).
+  - Not counted: the VM service link, and links from other filters (URLs, the Flutter
+    plugin's). Where two filters link the same text, only one of the links is followed.
+  - It is reported at once, like an action. With no usable Dart support in the project there
+    is nothing to send it through: it is discarded, or left in the project's bounded queue of
+    unsent requests and sent only if a Dart Tooling Daemon connection starts later in the
+    session.
 - Events are delivered with `DartToolingDaemonService.sendRequest("UnifiedAnalytics.send")`.
   If the socket closes mid-send, the `WebSocketException` is caught and the event is dropped
   (never an IDE error).
