@@ -9,7 +9,7 @@ import com.intellij.ide.projectView.impl.nodes.PsiFileNode;
 import com.intellij.openapi.editor.colors.CodeInsightColors;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
+import com.jetbrains.lang.dart.ide.errorTreeView.DartProblemsView;
 import org.jetbrains.annotations.NotNull;
 
 final class DartNodeDecorator implements ProjectViewNodeDecorator {
@@ -18,8 +18,11 @@ final class DartNodeDecorator implements ProjectViewNodeDecorator {
     if (node instanceof PsiFileNode || node instanceof PsiDirectoryNode) {
       final VirtualFile nodeFile = node.getVirtualFile();
       final Project project = node.getProject();
-      if (nodeFile != null && project != null && DartAnalysisServerService.getInstance(project).isFileWithErrors(nodeFile)) {
-        presentation.setAttributesKey(CodeInsightColors.ERRORS_ATTRIBUTES);
+      if (nodeFile != null && project != null && !project.isDisposed()) {
+        final DartProblemsView problemsView = project.getServiceIfCreated(DartProblemsView.class);
+        if (problemsView != null && problemsView.isFileWithErrors(nodeFile)) {
+          presentation.setAttributesKey(CodeInsightColors.ERRORS_ATTRIBUTES);
+        }
       }
     }
   }
