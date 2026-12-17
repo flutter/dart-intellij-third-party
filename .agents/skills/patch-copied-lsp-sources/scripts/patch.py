@@ -1725,6 +1725,10 @@ private class LspRenameTargetFile(
     # Remove once the copied snapshot includes this feature. No downloads or snapshot refresh are needed.
     apply_implementation_navigation_backport(base_dir)
 
+    # 19. (IJPL-265033) and 20. (IJPL-265035) LspRenameHandler: keep the caret and the selection, and ask for the new name
+    # in a dialog when the in-place template can't show the server's placeholder.
+    apply_rename_handler_patches(base_dir)
+
     print("Patch applied successfully!")
 
 def apply_implementation_navigation_backport(base_dir):
@@ -2033,6 +2037,102 @@ internal class LspDefinitionsScopedSearcher : QueryExecutorBase<PsiElement, Defi
   }
 }
 '''
+
+def apply_rename_handler_patches(base_dir):
+    # 19. IJPL-265033: keep the caret and the selection like IntelliJ's in-place rename instead of always selecting the
+    # whole name with the caret at its end, and make startInlineRename internal for DartLspRenameHandlersTest.
+    # 20. IJPL-265035: ask for the new name in a dialog when the in-place template can't show the server's placeholder
+    # (an empty range, or a placeholder that differs from the text at the range).
+    # Each step can be removed once the intellij-community sync source includes the fix of its issue.
+    rename_handler_path = os.path.join(
+        base_dir,
+        "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/features/rename/LspRenameHandler.kt"
+    )
+    if os.path.exists(rename_handler_path):
+        with open(rename_handler_path, "r", encoding="utf-8") as f:
+            rename_content = f.read()
+        rename_replacements = [
+            # 19a. internal for tests
+            ("private fun startInlineRename(",
+             "// Dart patch: internal for DartLspRenameHandlersTest\ninternal fun startInlineRename("),
+            # 19b. remember the caret and the selection
+            ("""  val document = editor.document
+  val commandName = RefactoringBundle.message("renaming.command.name", initialName)
+""",
+             """  val document = editor.document
+  val commandName = RefactoringBundle.message("renaming.command.name", initialName)
+  // Dart patch (IJPL-265033): remember the caret and the selection, restored after the template starts
+  val caretOffset = editor.caretModel.offset
+  val selectedRange = editor.selectionModel.takeIf { it.hasSelection() }?.let { TextRange(it.selectionStart, it.selectionEnd) }
+"""),
+            # 19c. restore them after the template starts
+            ("""    val templateState = TemplateManager.getInstance(project).runTemplate(editor, template)
+""",
+             """    val templateState = TemplateManager.getInstance(project).runTemplate(editor, template)
+    // Dart patch (IJPL-265033): see restoreCaretAndSelection
+    restoreCaretAndSelection(editor, textRange, caretOffset, selectedRange)
+"""),
+            # 19d. the function that restores them, before startInlineRename (marked by 19a)
+            ("// Dart patch: internal for DartLspRenameHandlersTest\ninternal fun startInlineRename(",
+             """// Dart patch (IJPL-265033): like IntelliJ's in-place rename (VariableInplaceRenamer.restoreSelection), select only what the
+// user had selected. Without a selection, select the whole name with "Preselect old name" (on by default), else keep the caret.
+private fun restoreCaretAndSelection(editor: Editor, textRange: TextRange, caretOffset: Int, selectedRange: TextRange?) {
+  if (!textRange.containsOffset(caretOffset)) return
+  if (selectedRange == null && editor.settings.isPreselectRename) return
+  editor.caretModel.moveToOffset(caretOffset)
+  if (selectedRange != null && textRange.contains(selectedRange)) {
+    editor.selectionModel.setSelection(selectedRange.startOffset, selectedRange.endOffset)
+  }
+  else {
+    editor.selectionModel.removeSelection()
+  }
+}
+
+// Dart patch: internal for DartLspRenameHandlersTest
+internal fun startInlineRename("""),
+            # 20a. imports for the dialog
+            ("import com.intellij.openapi.project.Project\n",
+             "import com.intellij.openapi.project.Project\nimport com.intellij.openapi.ui.Messages\n"),
+            ("import com.intellij.util.DocumentUtil\n",
+             "import com.intellij.util.DocumentUtil\nimport com.intellij.util.ui.UIUtil\n"),
+            # 20b. dialog instead of the in-place template
+            ("""    val initialName = placeholder ?: editor.document.getText(range)
+
+    startInlineRename(""",
+             """    val initialName = placeholder ?: editor.document.getText(range)
+
+    // Dart patch (IJPL-265035): the in-place template edits only the text at the range. If the range is empty or the server's
+    // placeholder isn't that text (naming an unnamed Dart constructor, adding an import prefix), ask for the new name in a dialog.
+    if (range.isEmpty || initialName != editor.document.getText(range)) {
+      renameWithInputDialog(project, initialName) { newName ->
+        performRename(editor, lspServer, RenameParams(textDocumentIdentifier, position, newName))
+      }
+      return
+    }
+
+    startInlineRename("""),
+            # 20c. the dialog itself (after 19a, which marks startInlineRename)
+            ("// Dart patch: internal for DartLspRenameHandlersTest\ninternal fun startInlineRename(",
+             """// Dart patch (IJPL-265035): asks for the new name, starting with the server's placeholder. Applying the edit changes documents,
+// which must happen inside a command; the in-place rename gets one from the template. Internal for DartLspRenameHandlersTest.
+internal fun renameWithInputDialog(project: Project, initialName: String, onRename: (String) -> Unit) {
+  val title = RefactoringBundle.message("rename.title")
+  val newName = Messages.showInputDialog(project, UIUtil.removeMnemonic(RefactoringBundle.message("rename.dialog.new.name.label")),
+                                         title, null, initialName, null)
+  if (newName.isNullOrBlank() || newName == initialName) return
+  CommandProcessor.getInstance().executeCommand(project, { onRename(newName) }, title, null)
+}
+
+// Dart patch: internal for DartLspRenameHandlersTest
+internal fun startInlineRename("""),
+        ]
+        if "// Dart patch: internal for DartLspRenameHandlersTest" not in rename_content:
+            for old, new in rename_replacements:
+                if old not in rename_content:
+                    raise RuntimeError(f"LspRenameHandler.kt: patch anchor not found: {old.splitlines()[0]}")
+                rename_content = rename_content.replace(old, new, 1)
+            with open(rename_handler_path, "w", encoding="utf-8") as f:
+                f.write(rename_content)
 
 if __name__ == "__main__":
     main()

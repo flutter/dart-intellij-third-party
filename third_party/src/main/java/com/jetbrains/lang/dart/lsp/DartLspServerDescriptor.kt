@@ -65,7 +65,9 @@ import com.intellij.platform.dartlsp.api.customization.LspIntentionAction
 import com.intellij.platform.dartlsp.api.customization.LspOptimizeImportsCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspOptimizeImportsDisabled
 import com.intellij.platform.dartlsp.api.customization.LspOptimizeImportsSupport
+import com.intellij.platform.dartlsp.api.customization.LspRenameCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspRenameDisabled
+import com.intellij.platform.dartlsp.api.customization.LspRenameSupport
 import com.intellij.platform.dartlsp.api.customization.LspSelectionRangeDisabled
 import com.intellij.platform.dartlsp.api.customization.LspSemanticTokensCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspSemanticTokensDisabled
@@ -278,8 +280,19 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
 
         override val selectionRangeCustomizer = LspSelectionRangeDisabled
         override val codeLensCustomizer = LspCodeLensDisabled
-        override val renameCustomizer = LspRenameDisabled
+        override val renameCustomizer: LspRenameCustomizer
+            get() = if (DartAnalysisServerService.isLspRenameEnabled(project)) {
+                DartLspRenameSupport
+            } else {
+                LspRenameDisabled
+            }
     }
+}
+
+private object DartLspRenameSupport : LspRenameSupport() {
+    // The default serves only files without PSI. Dart files are renamed by the server at the caret, so the rename doesn't
+    // depend on resolving PSI. Not for pubspec.yaml and analysis_options.yaml: the server has them open but doesn't rename in them.
+    override fun shouldRunRename(psiFile: PsiFile): Boolean = psiFile.fileType == DartFileType.INSTANCE
 }
 
 private object DartLspFormattingSupport : LspFormattingSupport() {
