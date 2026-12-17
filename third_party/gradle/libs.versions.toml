@@ -4,7 +4,7 @@
 [versions]
 guava = "33.8.0-jre"
 junit = "4.13.2"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 intellijPlatform = "2.20.1"
 changelog = "2.5.0"
 kover = "0.9.11"
