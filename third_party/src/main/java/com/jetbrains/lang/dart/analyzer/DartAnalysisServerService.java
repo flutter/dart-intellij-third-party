@@ -741,6 +741,14 @@ public final class DartAnalysisServerService implements Disposable {
     return sdk != null && isDartSdkVersionSufficientForLspNavigation(sdk.getVersion());
   }
 
+  public static boolean isLegacyNavigationNeeded(final @NotNull Project project) {
+    // Keep legacy navigation regions and DartResolver active until all legacy consumers are replaced:
+    // - DartInlineHandler still reads cached navigation regions until LSP code actions are enabled.
+    // - Platform in-place rename for local variables calls DartReferenceImpl.isReferenceTo -> resolve()
+    //   until LSP rename is enabled (DartServerRenameHandler steps aside for LocalSearchScope).
+    return !isLspNavigationEnabled(project) || !isLspCodeActionsEnabled(project) || !isLspRenameEnabled(project);
+  }
+
   public static boolean isDartSdkVersionSufficientForLspCompletion(@NotNull String sdkVersion) {
     return DartSdkUpdateChecker.compareDartSdkVersions(sdkVersion, MIN_LSP_COMPLETION_SDK_VERSION) >= 0;
   }
@@ -2261,7 +2269,9 @@ public final class DartAnalysisServerService implements Disposable {
       if (!isLspHighlightingActive(myProject)) {
         subscriptions.put(AnalysisService.HIGHLIGHTS, myVisibleFileUris);
       }
-      subscriptions.put(AnalysisService.NAVIGATION, myVisibleFileUris);
+      if (isLegacyNavigationNeeded(myProject)) {
+        subscriptions.put(AnalysisService.NAVIGATION, myVisibleFileUris);
+      }
       subscriptions.put(AnalysisService.OVERRIDES, myVisibleFileUris);
       subscriptions.put(AnalysisService.OUTLINE, myVisibleFileUris);
       subscriptions.put(AnalysisService.IMPLEMENTED, myVisibleFileUris);

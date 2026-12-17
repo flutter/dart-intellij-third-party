@@ -142,7 +142,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             myFixture.doHighlighting();
             final var reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset());
             assertNotNull(reference);
-            assertNotNull("The real Dart reference must resolve before the action", reference.resolve());
+            assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
             startBridge();
             doTestInner(1);
         } finally {
@@ -279,9 +279,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             myFixture.doHighlighting();
             final var reference = source.findReferenceAt(myFixture.getCaretOffset());
             assertNotNull(reference);
-            final var resolved = reference.resolve();
-            assertNotNull("The imported abstract method must resolve before invoking the action", resolved);
-            assertEquals(dependency, resolved.getContainingFile().getVirtualFile());
+            assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
             final var sourceUri = new DartLspServerDescriptor(getProject()).getFileUri(source.getVirtualFile());
             final int sourceColumn = myFixture.getCaretOffset() - myFixture.getEditor().getDocument().getLineStartOffset(1);
             startBridge();
@@ -337,7 +335,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             myFixture.doHighlighting();
             final var reference = file.findReferenceAt(myFixture.getCaretOffset() - 1);
             assertNotNull(reference);
-            assertNotNull("The real method reference must resolve before the action", reference.resolve());
+            assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
             startBridge();
 
             final var das = DartAnalysisServerService.getInstance(getProject());
@@ -392,7 +390,11 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                 // At the identifier end, the caret itself is on whitespace; resolve the identifier to its left.
                 final var reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset() - 1);
                 assertNotNull(reference);
-                assertNotNull("The real Dart reference must resolve before the action", reference.resolve());
+                if (enabled) {
+                    assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
+                } else {
+                    assertNotNull("The real Dart reference must resolve before the action", reference.resolve());
+                }
                 if (enabled) startBridge();
                 final var das = DartAnalysisServerService.getInstance(getProject());
                 final var requests = new CopyOnWriteArrayList<JsonObject>();
