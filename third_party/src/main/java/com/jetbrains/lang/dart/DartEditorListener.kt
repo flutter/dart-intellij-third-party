@@ -35,7 +35,7 @@ class DartEditorListener(private val project: Project) : FileEditorManagerListen
   override fun fileOpened(source: FileEditorManager, file: VirtualFile) {
     if (PubspecYamlUtil.PUBSPEC_YAML == file.name ||
         FileTypeRegistry.getInstance().isFileOfType(file, DartFileType.INSTANCE)) {
-      checkForSdkUpdate(source.project)
+      checkForSdkUpdate(project)
     }
     syncProblemsViewCurrentFile()
   }
