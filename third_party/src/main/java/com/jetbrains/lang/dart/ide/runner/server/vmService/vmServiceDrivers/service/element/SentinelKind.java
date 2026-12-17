@@ -20,7 +20,7 @@ package com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.ser
 public enum SentinelKind {
 
   /**
-   * Indicates that a variable or field is in the process of being initialized.
+   * Deprecated since version 4.15 of the protocol. The VM no longer emits this sentinel.
    */
   BeingInitialized,
 
