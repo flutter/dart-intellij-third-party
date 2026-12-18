@@ -8,6 +8,7 @@
 - Go to Implementation uses JetBrains' upstream LSP navigation when experimental LSP features are enabled; disabling the flag preserves legacy implementation navigation. Gutter navigation and Method Hierarchy are unchanged (#907)
 
 ### Removed
+- Dead `DartCopyPasteProcessor` (`analysis.getImportedElements` / `edit.importElements`), the non-functional "Update imports on paste" Auto Import setting (disabled in the Dart SDK since 2017), and legacy `completion.existingImports` handling (#923)
 
 ### Fixed
 - Starting the Dart Tooling Daemon and DevTools without the Dart SDK directory as their working directory (they now inherit the IDE's, like the analysis server), so that on Windows the SDK can be replaced while the IDE is open (`flutter upgrade` failed with `Rename-Item ... being used by another process`, flutter/flutter-intellij#7668) (#922)
