@@ -2,7 +2,6 @@
 package com.jetbrains.lang.dart.ide.runner;
 
 import com.intellij.execution.filters.Filter;
-import com.intellij.execution.filters.OpenFileHyperlinkInfo;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
@@ -41,7 +40,7 @@ public class DartRelativePathsConsoleFilter implements Filter {
 
       return new Result(entireLength - trimmedText.length(),
                         entireLength - trimmedText.length() + fileRelPath.length(),
-                        new OpenFileHyperlinkInfo(myProject, file, line, column));
+                        DartConsoleLinks.openFile(myProject, file, line, column));
     });
   }
 

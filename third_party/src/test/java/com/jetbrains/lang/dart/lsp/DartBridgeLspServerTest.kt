@@ -84,6 +84,7 @@ import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.FileOperationPatternKind
 import org.eclipse.lsp4j.FileRename
 import org.eclipse.lsp4j.HoverParams
+import org.eclipse.lsp4j.ImplementationParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.InlayHintKind
@@ -92,11 +93,13 @@ import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.MessageActionItem
 import org.eclipse.lsp4j.MessageParams
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.PrepareRenameParams
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.ReferenceContext
 import org.eclipse.lsp4j.ReferenceParams
 import org.eclipse.lsp4j.RenameFilesParams
+import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.SemanticTokenModifiers
 import org.eclipse.lsp4j.SemanticTokenTypes
 import org.eclipse.lsp4j.SemanticTokensLegend
@@ -112,26 +115,33 @@ import org.eclipse.lsp4j.TypeHierarchySubtypesParams
 import org.eclipse.lsp4j.TypeHierarchySupertypesParams
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.Launcher
+import org.eclipse.lsp4j.jsonrpc.MessageConsumer
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
 import org.eclipse.lsp4j.services.LanguageClient
 import com.jetbrains.lang.dart.highlight.DartSyntaxHighlighterColors
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import org.eclipse.lsp4j.jsonrpc.MessageConsumer
-import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
-import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
-import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.Executors
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Filter
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger as JulLogger
 
 class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
 
@@ -2325,8 +2335,53 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertEquals("file://target.dart", result.right[0].targetUri)
     }
 
-    fun testImplementationEnabledPreservesLegacyHierarchy() {
+    fun testDirectImplementationQueryEnabledPreservesLegacyHierarchy() {
         checkImplementationRouting(true, 1)
+    }
+
+    fun testImplementationCapability() {
+        assertEquals(true, bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS).capabilities.implementationProvider?.left)
+    }
+
+    fun testImplementationTransportNormalizesLocationListsAndNull() {
+        for (count in listOf(0, 1, 2, -1)) {
+            capturedRequests.clear()
+            val params = ImplementationParams(TextDocumentIdentifier("file:///source.dart"), Position(2, 17))
+            val future = bridgeServer.implementation(params)
+            val sent = formattingRequestParams("textDocument/implementation")
+            assertEquals("file:///source.dart", sent.getAsJsonObject("textDocument").get("uri").asString)
+            assertEquals(JsonParser.parseString("""{"line":2,"character":17}"""), sent.get("position"))
+            val requestId = capturedRequests.single().get("id").asString
+            val location = """{"uri":"file:///target.dart","range":{"start":{"line":1,"character":7},"end":{"line":1,"character":13}}}"""
+            val payload = if (count < 0) "null" else (0 until count).joinToString(",", "[", "]") { location }
+            capturedListener.onResponse("""{"id":"$requestId","result":{"lspResponse":{"result":$payload}}}""")
+            val result = future.get(5, TimeUnit.SECONDS)
+            assertTrue(result.isLeft)
+            assertEquals(count.coerceAtLeast(0), result.left.size)
+            result.left.forEach {
+                assertEquals("file:///target.dart", it.uri)
+                assertEquals(Range(Position(1, 7), Position(1, 13)), it.range)
+            }
+            assertEquals(0, legacyHierarchyRequests)
+        }
+    }
+
+    fun testImplementationErrorsReachCallerWithoutLegacyFallback() {
+        for (code in listOf(-32601, -32603)) {
+            val future = bridgeServer.implementation(ImplementationParams(
+                TextDocumentIdentifier("file:///source.dart"), Position(0, 6)))
+            val requestId = capturedRequests.last().get("id").asString
+            capturedListener.onResponse("""{"id":"$requestId","result":{"lspResponse":{"error":{"code":$code,"message":"Unavailable"}}}}""")
+            try {
+                future.get(5, TimeUnit.SECONDS)
+                fail("Implementation errors must reach the caller")
+            } catch (error: ExecutionException) {
+                val cause = error.cause as ResponseErrorException
+                assertEquals(code, cause.responseError.code)
+                assertEquals("Unavailable", cause.responseError.message)
+            }
+        }
+        assertEquals(0, legacyHierarchyRequests)
     }
 
     fun testImplementationDisabledPreservesLegacyHierarchy() {
@@ -2339,8 +2394,11 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             DartConfigurable.setExperimentalLspFeaturesEnabled(project, enabled)
             val file = myFixture.configureByText("source.dart", "class Source {}")
             val declaration = requireNotNull(PsiTreeUtil.findChildOfType(file, DartClass::class.java))
-            DefinitionsScopedSearch.search(declaration).findAll()
+            assertEmpty(DefinitionsScopedSearch.search(declaration).findAll())
             assertEquals(expectedLegacyRequests, legacyHierarchyRequests)
+            assertFalse("Direct Dart PSI queries must not send LSP implementation requests", capturedRequests.any {
+                it.lspMethod() == "textDocument/implementation"
+            })
         } finally {
             DartConfigurable.setExperimentalLspFeaturesEnabled(project, previous)
         }
@@ -3110,6 +3168,104 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertTrue("willRename should be true", fileOperations.get("willRename").asBoolean)
     }
 
+    fun testIsDartSdkVersionSufficientForLspRename() {
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspRename("3.14.0-251.0.dev"))
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspRename("3.14.0-252.0.dev"))
+        assertTrue(DartAnalysisServerService.isDartSdkVersionSufficientForLspRename("3.14.0"))
+        assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspRename("3.13.5"))
+    }
+
+    fun testBuildLspCapabilitiesIncludesRenamePrepareSupport() {
+        val sufficient = DartAnalysisServerService.buildLspCapabilities("3.14.0-252.0.dev").getAsJsonObject("textDocument")
+        val rename = requireNotNull(sufficient.getAsJsonObject("rename")) { "rename capability should be advertised" }
+        assertTrue(rename.get("prepareSupport").asBoolean)
+
+        val older = DartAnalysisServerService.buildLspCapabilities("3.14.0-251.0.dev").getAsJsonObject("textDocument")
+        assertFalse("rename capability should not be advertised for older SDKs", older.has("rename"))
+    }
+
+    fun testInitializeCapabilitiesIncludeRenameProvider() {
+        val initResult = bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+        val renameProvider = requireNotNull(initResult.capabilities.renameProvider) { "renameProvider should be set" }
+        assertTrue("renameProvider should carry RenameOptions", renameProvider.isRight)
+        assertEquals(true, renameProvider.right.prepareProvider)
+    }
+
+    fun testPrepareRenameRequest() {
+        val params = PrepareRenameParams(TextDocumentIdentifier("file:///project/lib/a.dart"), Position(6, 9))
+
+        val future = bridgeServer.prepareRename(params)
+
+        val lspMessage = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" }) {
+            "An lsp.handle request should be sent to DAS"
+        }.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals("textDocument/prepareRename", lspMessage.get("method").asString)
+        assertEquals(9, lspMessage.getAsJsonObject("params").getAsJsonObject("position").get("character").asInt)
+
+        capturedListener.onResponse(
+            """
+            {"id": "123", "result": {"lspResponse": {"jsonrpc": "2.0", "id": "123", "result": {
+              "range": {"start": {"line": 6, "character": 9}, "end": {"line": 6, "character": 14}},
+              "placeholder": "greet"
+            }}}}
+            """.trimIndent()
+        )
+
+        val result = requireNotNull(future.get(5, TimeUnit.SECONDS)) { "prepareRename result should not be null" }
+        assertTrue("The result should be a PrepareRenameResult", result.isSecond)
+        assertEquals("greet", result.second.placeholder)
+        assertEquals(Range(Position(6, 9), Position(6, 14)), result.second.range)
+    }
+
+    fun testRenameRequest() {
+        val params = RenameParams(TextDocumentIdentifier("file:///project/lib/a.dart"), Position(6, 9), "welcome")
+
+        val future = bridgeServer.rename(params)
+
+        val lspMessage = requireNotNull(capturedRequests.find { it.get("method")?.asString == "lsp.handle" }) {
+            "An lsp.handle request should be sent to DAS"
+        }.getAsJsonObject("params").getAsJsonObject("lspMessage")
+        assertEquals("textDocument/rename", lspMessage.get("method").asString)
+        assertEquals("welcome", lspMessage.getAsJsonObject("params").get("newName").asString)
+
+        capturedListener.onResponse(
+            """
+            {"id": "123", "result": {"lspResponse": {"jsonrpc": "2.0", "id": "123", "result": {"documentChanges": [
+              {"textDocument": {"uri": "file:///project/lib/a.dart", "version": null},
+               "edits": [{"range": {"start": {"line": 6, "character": 9}, "end": {"line": 6, "character": 14}},
+                          "newText": "welcome"}]}
+            ]}}}}
+            """.trimIndent()
+        )
+
+        val edit = requireNotNull(future.get(5, TimeUnit.SECONDS)) { "rename result should not be null" }
+        assertEquals(1, requireNotNull(edit.documentChanges).size)
+    }
+
+    fun testRenameErrorResponse() {
+        val params = RenameParams(TextDocumentIdentifier("file:///project/lib/a.dart"), Position(0, 0), "x")
+
+        val future = bridgeServer.rename(params)
+
+        capturedListener.onResponse(
+            """
+            {"id": "123", "result": {"lspResponse": {"jsonrpc": "2.0", "id": "123", "error": {
+              "code": -32010, "message": "The function 'print' is defined in the SDK, so cannot be renamed."
+            }}}}
+            """.trimIndent()
+        )
+
+        try {
+            future.get(5, TimeUnit.SECONDS)
+            fail("The rename future should complete exceptionally")
+        }
+        catch (e: ExecutionException) {
+            val cause = e.cause as? ResponseErrorException
+            assertNotNull("The cause should be a ResponseErrorException", cause)
+            assertEquals("The function 'print' is defined in the SDK, so cannot be renamed.", cause?.responseError?.message)
+        }
+    }
+
     fun testLauncherCreationSucceedsWithoutDuplicateRpcMethodException() {
         val launcher = Launcher.createLauncher(
             bridgeServer,
@@ -3497,7 +3653,6 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
         val das = DartAnalysisServerService.getInstance(project)
         val expectedAlwaysSubscribed = listOf(
-            AnalysisService.NAVIGATION,
             AnalysisService.OVERRIDES,
             AnalysisService.OUTLINE,
             AnalysisService.IMPLEMENTED,
@@ -3722,6 +3877,258 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             "Expected LspCallHierarchyProvider for Dart, got: $providerClassNames",
             providerClassNames.contains("com.intellij.platform.dartlsp.impl.features.hierarchy.call.LspCallHierarchyProvider")
         )
+	}
+
+    fun testStopIsIdempotentAndDoesNotResetSubsequentDasState() {
+        val das = DartAnalysisServerService.getInstance(project)
+        try {
+            bridgeServer.isLspHighlightingEnabled = { false }
+            bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+
+            bridgeServer.stop()
+            assertTrue(bridgeServer.isStopped)
+
+            // Simulate a newly started bridge advertising semantic tokens on DAS.
+            das.setSemanticTokensAdvertised(true)
+            capturedRequests.clear()
+
+            // A late shutdown() on the already-stopped bridge must be a no-op on DAS state.
+            assertNull(bridgeServer.shutdown().get(5, TimeUnit.SECONDS))
+            assertTrue(das.isSemanticTokensAdvertised)
+            assertTrue(capturedRequests.none { it.get("method")?.asString == "server.setClientCapabilities" })
+        } finally {
+            das.setSemanticTokensAdvertised(false)
+        }
+    }
+
+    fun testStoppedBridgeRejectsRequestsAndNotifications() {
+        bridgeServer.stop()
+        capturedRequests.clear()
+        capturedNotifications.clear()
+
+        assertFailsWithRequestCancelled(bridgeServer.hover(HoverParams(TextDocumentIdentifier("file:///test.dart"), Position(0, 0))))
+        assertFailsWithRequestCancelled(bridgeServer.initialize(InitializeParams()))
+        assertFalse(bridgeServer.forwardNotification("workspace/didChangeConfiguration", DidChangeConfigurationParams(emptyMap<String, Any>())))
+        assertEmpty(capturedRequests)
+        assertEmpty(capturedNotifications)
+    }
+
+    fun testStopBridgeServerDrainsClientHandshakeWithoutSevereSocketClosedError() {
+        val hoverForwarded = CompletableFuture<JsonObject>()
+        var hoverClientFuture: CompletableFuture<*>? = null
+        requestObserver = { req ->
+            if (req.lspMethod() == "textDocument/hover") {
+                hoverForwarded.complete(req)
+            }
+        }
+        try {
+            // Use a generous timeout so socket closure can only come from the client's disconnect.
+            withConnectedBridgeClient(gracefulCloseTimeoutMs = 30_000L) { ctx ->
+                hoverClientFuture = ctx.clientLauncher.remoteProxy.textDocumentService.hover(
+                    HoverParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 0))
+                )
+                hoverForwarded.get(5, TimeUnit.SECONDS)
+
+                ctx.manager.stopBridgeServer()
+                assertFalse("Server-side socket should remain open for handshake", ctx.serverSideSocket.isClosed)
+
+                val shutdownFuture = ctx.executor.submit<Any?> {
+                    val result = ctx.clientLauncher.remoteProxy.shutdown().get(5, TimeUnit.SECONDS)
+                    ctx.clientLauncher.remoteProxy.exit()
+                    ctx.clientSocket.close()
+                    result
+                }
+                assertNull(shutdownFuture.get(5, TimeUnit.SECONDS))
+                waitUntil("Server-side socket should close after client disconnects") { ctx.serverSideSocket.isClosed }
+                assertEmpty(ctx.severeRecords)
+            }
+        } finally {
+            hoverClientFuture?.completeExceptionally(CancellationException("Test cleanup"))
+            requestObserver = null
+        }
+    }
+
+    fun testStopBridgeServerForceClosesHungClientAndSuppressesPostCloseResponseWrite() {
+        val das = DartAnalysisServerService.getInstance(project)
+        var initClientFuture: CompletableFuture<*>? = null
+        try {
+            das.setSemanticTokensLegend(null)
+            val legendFuture = das.semanticTokensLegendFuture
+
+            withConnectedBridgeClient(gracefulCloseTimeoutMs = 50L) { ctx ->
+                requireNotNull(ctx.manager.bridgeServer).isLspHighlightingEnabled = { true }
+                initClientFuture = ctx.clientLauncher.remoteProxy.initialize(InitializeParams())
+                waitUntil("initialize() should await semanticTokensLegendFuture") { legendFuture.numberOfDependents > 0 }
+
+                // Hung client never sends shutdown/exit or closes its socket; stopBridgeServer() must
+                // force-close the server-side socket once gracefulCloseTimeoutMs elapses.
+                ctx.manager.stopBridgeServer()
+                waitUntil("Hung client socket must be force-closed after timeout") { ctx.serverSideSocket.isClosed }
+
+                // Completing legendFuture after the socket is already closed forces RemoteEndpoint to
+                // write the RequestCancelled response onto the closed socket; wrapMessages must suppress it.
+                legendFuture.complete(null)
+                assertEmpty(ctx.severeRecords)
+            }
+        } finally {
+            initClientFuture?.completeExceptionally(CancellationException("Test cleanup"))
+            das.setSemanticTokensLegend(null)
+        }
+    }
+
+    private fun assertFailsWithRequestCancelled(future: CompletableFuture<*>) {
+        try {
+            future.get(5, TimeUnit.SECONDS)
+            fail("Expected RequestCancelled error")
+        } catch (e: ExecutionException) {
+            val rpcError = requireNotNull(e.cause as? ResponseErrorException) {
+                "Expected ResponseErrorException, got ${e.cause}"
+            }
+            assertEquals(ResponseErrorCode.RequestCancelled.value, rpcError.responseError.code)
+        }
+    }
+
+    private fun waitUntil(message: String, timeoutMs: Long = 5_000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue(message, condition())
+    }
+
+    private class BridgeClientTestContext(
+        val manager: DartBridgeLspServerManager,
+        val clientSocket: Socket,
+        val serverSideSocket: Socket,
+        val clientLauncher: Launcher<DartLanguageServer>,
+        val executor: ExecutorService,
+        val severeRecords: List<LogRecord>,
+    )
+
+    private fun withConnectedBridgeClient(gracefulCloseTimeoutMs: Long, block: (BridgeClientTestContext) -> Unit) {
+        // Detach the standalone setUp() bridge so only manager's bridge interacts with DAS.
+        bridgeServer.stop()
+        val manager = project.getService(DartBridgeLspServerManager::class.java)
+        val previousTimeout = manager.gracefulCloseTimeoutMs
+        val executor = Executors.newCachedThreadPool()
+        val severeRecords = CopyOnWriteArrayList<LogRecord>()
+        val remoteEndpointLogger = JulLogger.getLogger(RemoteEndpoint::class.java.name)
+        val previousFilter = remoteEndpointLogger.filter
+        var serverSideSocket: Socket? = null
+
+        remoteEndpointLogger.filter = Filter { record ->
+            if (record.level.intValue() >= Level.SEVERE.intValue()) {
+                severeRecords.add(record)
+                false
+            } else {
+                previousFilter?.isLoggable(record) ?: true
+            }
+        }
+
+        try {
+            manager.gracefulCloseTimeoutMs = gracefulCloseTimeoutMs
+            assertTrue(manager.bindAndListenForConnections())
+            Socket().use { clientSocket ->
+                clientSocket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), manager.port), 5000)
+                val clientLauncher = Launcher.Builder<DartLanguageServer>()
+                    .setLocalService(mockClient)
+                    .setRemoteInterface(DartLanguageServer::class.java)
+                    .setExecutorService(executor)
+                    .setInput(clientSocket.getInputStream())
+                    .setOutput(clientSocket.getOutputStream())
+                    .create()
+                clientLauncher.startListening()
+
+                waitUntil("Bridge manager should accept client connection") { manager.isClientConnected() }
+                val acceptedSocket = requireNotNull(manager.activeClientSocket) { "Expected active client socket" }
+                serverSideSocket = acceptedSocket
+                block(BridgeClientTestContext(manager, clientSocket, acceptedSocket, clientLauncher, executor, severeRecords))
+            }
+        } finally {
+            try {
+                manager.gracefulCloseTimeoutMs = previousTimeout
+                manager.stopBridgeServer()
+                serverSideSocket?.let { socket ->
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (!socket.isClosed && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(10)
+                    }
+                }
+            } finally {
+                executor.shutdownNow()
+                try {
+                    assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
+                } finally {
+                    remoteEndpointLogger.filter = previousFilter
+                }
+            }
+        }
+    }
+
+    fun testUpdateSubscriptionsOmitsNavigationWhenLspNavigationEnabled() {
+        val previousExperimental = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        val das = DartAnalysisServerService.getInstance(project)
+
+        fun latestSubscriptions(): JsonObject {
+            capturedRequests.clear()
+            das.updateSubscriptions()
+            val request = requireNotNull(capturedRequests.find { it.get("method")?.asString == "analysis.setSubscriptions" }) {
+                "analysis.setSubscriptions request should be sent"
+            }
+            return request.getAsJsonObject("params").getAsJsonObject("subscriptions")
+        }
+
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, true)
+            withPinnedSdkVersion("3.15.0") {
+                val lspNavSubscriptions = latestSubscriptions()
+                assertFalse(
+                    "NAVIGATION should be omitted when LSP navigation, code actions, and rename are enabled",
+                    lspNavSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+                assertTrue("OVERRIDES should still be subscribed", lspNavSubscriptions.has(AnalysisService.OVERRIDES))
+            }
+
+            withPinnedSdkVersion(DartAnalysisServerService.MIN_LSP_RENAME_SDK_VERSION) {
+                val renameBoundarySubscriptions = latestSubscriptions()
+                assertFalse(
+                    "NAVIGATION should be omitted once SDK reaches MIN_LSP_RENAME_SDK_VERSION",
+                    renameBoundarySubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+
+            withPinnedSdkVersion("3.14.0-200.0.dev") {
+                val renameGapSubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should remain subscribed while legacy local in-place rename is active",
+                    renameGapSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+
+            withPinnedSdkVersion("3.14.0-100.0.dev") {
+                val inlineGapSubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should remain subscribed while legacy DartInlineHandler is active",
+                    inlineGapSubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+
+            withPinnedSdkVersion("3.13.0") {
+                val oldSdkSubscriptions = latestSubscriptions()
+                assertTrue("NAVIGATION should be subscribed on SDK < 3.14", oldSdkSubscriptions.has(AnalysisService.NAVIGATION))
+            }
+
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+            withPinnedSdkVersion("3.15.0") {
+                val legacySubscriptions = latestSubscriptions()
+                assertTrue(
+                    "NAVIGATION should be subscribed when experimental LSP is disabled",
+                    legacySubscriptions.has(AnalysisService.NAVIGATION),
+                )
+            }
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
+        }
     }
 
     private class MockLanguageClient : DartLanguageClient {

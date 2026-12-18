@@ -21,6 +21,7 @@ enum class LspMethod(
     FORMATTING("textDocument/formatting", isExperimental = true, presentableName = "formatting"),
     RANGE_FORMATTING("textDocument/rangeFormatting", isExperimental = true),
     HOVER("textDocument/hover", isExperimental = false),
+    IMPLEMENTATION("textDocument/implementation", isExperimental = true, presentableName = "implementation navigation"),
     PUBLISH_DIAGNOSTICS("textDocument/publishDiagnostics", isExperimental = true, presentableName = "errors and warnings"),
     INITIALIZE("initialize"),
     // Not gated by the experimental LSP flag because there is no fallback in legacy mode.
@@ -29,7 +30,9 @@ enum class LspMethod(
     SHUTDOWN("shutdown"),
     SUPER("dart/textDocument/super", isExperimental = true, presentableName = "super navigation"),
     TYPE_DEFINITION("textDocument/typeDefinition", isExperimental = false),
+    PREPARE_RENAME("textDocument/prepareRename", isExperimental = true),
     REFERENCES("textDocument/references", isExperimental = true, presentableName = "references"),
+    RENAME("textDocument/rename", isExperimental = true, presentableName = "rename"),
     DOCUMENT_SYMBOL("textDocument/documentSymbol", isExperimental = true, presentableName = "document symbols"),
     SIGNATURE_HELP("textDocument/signatureHelp", isExperimental = true, presentableName = "signature help"),
     // Not gated by the experimental LSP flag because it is an internal server lifecycle command.

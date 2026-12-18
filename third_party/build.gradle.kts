@@ -14,6 +14,7 @@ import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.models.ProductRelease
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 class VerboseTestListener : TestListener, Serializable {
@@ -32,6 +33,22 @@ val javaVersionInt = javaVersionStr.toInt()
 val kotlinJvmTarget = JvmTarget.fromTarget(javaVersionStr)
 val javaVer = JavaVersion.toVersion(javaVersionStr)
 
+// The plugin runs on the Kotlin standard library bundled with the IDE, so compile against the
+// stdlib API of the oldest supported IDE (pluginSinceBuild). Without this, the API level rises
+// with every Kotlin bump and the compiler can emit calls the oldest IDE can't resolve: Kotlin
+// 2.5 references kotlin.coroutines.jvm.internal.TailCallAsyncStackTraceEntryKt, which 2025.3
+// lacks (https://github.com/flutter/flutter-intellij/issues/9305).
+// Bundled versions: https://plugins.jetbrains.com/docs/intellij/using-kotlin.html
+val kotlinApiVersionForSinceBuild = mapOf(
+    "253" to KotlinVersion.KOTLIN_2_2, // 2025.3 bundles 2.2.20
+    "261" to KotlinVersion.KOTLIN_2_3, // 2026.1 bundles 2.3.x
+)
+val pluginSinceBuild = providers.gradleProperty("pluginSinceBuild").get()
+// Key on the branch so a full build number (for example 253.28294) also matches.
+val pluginSinceBranch = pluginSinceBuild.substringBefore('.')
+val kotlinApiVersion = kotlinApiVersionForSinceBuild[pluginSinceBranch]
+    ?: error("No Kotlin API version for pluginSinceBuild=$pluginSinceBuild (branch $pluginSinceBranch). Add the stdlib version bundled with that IDE to kotlinApiVersionForSinceBuild.")
+
 allprojects {
     tasks.withType<JavaCompile> {
         // Specify UTF-8 for all compilations so we avoid Windows-1252.
@@ -43,6 +60,7 @@ allprojects {
         compilerOptions {
             // Same as above, but for kotlin.
             jvmTarget.set(kotlinJvmTarget)
+            apiVersion.set(kotlinApiVersion)
         }
     }
     tasks.withType<Test> {

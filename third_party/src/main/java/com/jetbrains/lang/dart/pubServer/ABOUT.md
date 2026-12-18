@@ -9,7 +9,7 @@ Serves Dart web apps through the IDE's built-in web server by proxying requests 
   - `getInstance(project)`
   - `send(channel, request, headers, servedDir, path)`: lazily creates one `PubServerService` per served directory.
   - `hasAlivePubServerProcesses()`, `stopAllPubServerProcesses()`
-- com.jetbrains.lang.dart.pubServer.PubServerService: package-private `NetService` (`final class`). Each instance runs one `pub global run webdev serve <dir>:<port>` process and proxies HTTP over Netty. It also parses process output to raise error/warning notifications. Not public API.
+- com.jetbrains.lang.dart.pubServer.PubServerService: package-private `NetService` (`final class`). Each instance runs one `pub global run webdev serve <dir>:<port>` process and proxies HTTP over Netty. It also parses process output to raise error/warning notifications; a click on such a notification's "Open Dart Webdev Server" action reports an action event with `place=DartWebdevNotification` (see [analytics](../analytics/ABOUT.md)), and `createOutputNotification` builds the notification. Not public API.
 - com.jetbrains.lang.dart.pubServer.PubServerPathHandler: private Kotlin `WebServerPathHandler`. It maps built-in web server request paths to the served directory and the path inside it, then forwards to `PubServerManager`. The top-level `getServedDirAndPathForPubServer(...)` functions in the same file are public.
 - com.jetbrains.lang.dart.pubServer.DartWebdev: Kotlin `object`. `ensureWebdevActivated(project)` runs `pub global activate webdev` once per session, with a progress dialog on the EDT.
 - com.jetbrains.lang.dart.pubServer.StopDartWebdevServerAction: `DumbAwareAction` (ID `Dart.stop.dart.webdev.server`) that stops all webdev processes. It is also shown in the webdev console toolbar.
@@ -25,4 +25,4 @@ Serves Dart web apps through the IDE's built-in web server by proxying requests 
 - Shows console output and balloon notifications.
 
 ## Verification
-- No dedicated tests in this package. Check manually by opening a `web/*.html` file of a Dart web project in a browser through the IDE.
+- `PubServerPathHandlerTest` covers the request path mapping, and `PubServerNotificationAnalyticsTest` the analytics event of the output notification's action. The server itself has no tests: check manually by opening a `web/*.html` file of a Dart web project in a browser through the IDE.

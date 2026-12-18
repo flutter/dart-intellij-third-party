@@ -15,7 +15,9 @@ import com.google.dart.server.internal.remote.RemoteAnalysisServerImpl
 import com.google.dart.server.internal.remote.RequestSink
 import com.google.dart.server.internal.remote.ResponseStream
 import com.google.gson.JsonObject
+import com.intellij.application.options.CodeStyle
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
+import com.jetbrains.lang.dart.DartLanguage
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServer
 import com.jetbrains.lang.dart.lsp.DartLspInlayHintsConfiguration
 import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor
@@ -297,6 +299,24 @@ class DartLspWorkspaceConfigurationTest : DartCodeInsightFixtureTestCase() {
         assertFalse(DartAnalysisServerService.isDartSdkVersionSufficientForLspInlayHintsConfiguration("3.13.0"))
     }
 
+    fun testWorkspaceConfigurationCarriesTheDartCodeStyleMargin() {
+        val settings = CodeStyle.getSettings(project).getCommonSettings(DartLanguage.INSTANCE)
+        val previousMargin = settings.RIGHT_MARGIN
+        try {
+            settings.RIGHT_MARGIN = 120
+            val descriptor = DartLspServerDescriptor(project)
+            answerTo("""{ "section": "dart" }""", StubLanguageClient { section ->
+                descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { this.section = section })
+            })
+
+            val result = lspResponse().getAsJsonArray("result").single().asJsonObject
+            assertEquals(120, result.get("lineLength")?.asInt)
+            assertTrue(result.get("inlayHints").isJsonObject)
+        } finally {
+            settings.RIGHT_MARGIN = previousMargin
+        }
+    }
+
     fun testDartLspServerDescriptorSuppliesTheInlayHintSettings() {
         val descriptor = DartLspServerDescriptor(project)
 
@@ -308,16 +328,5 @@ class DartLspWorkspaceConfigurationTest : DartCodeInsightFixtureTestCase() {
 
         val flutterConfig = descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { section = "flutter" })
         assertNull("an unknown section should be answered with null", flutterConfig)
-    }
-
-    fun testTheConfigurationIsAnsweredEvenByAServerThatCannotBeNotified() {
-        setSdkVersion("3.14.0-257.0.dev")
-        val descriptor = DartLspServerDescriptor(project)
-
-        val dartConfig = descriptor.getWorkspaceConfiguration(ConfigurationItem().apply { section = "dart" }) as? JsonObject
-        assertNotNull(
-            "the dart section should carry the inlay hint settings, was: $dartConfig",
-            dartConfig?.getAsJsonObject(DartLspInlayHintsConfiguration.INLAY_HINTS_KEY),
-        )
     }
 }
