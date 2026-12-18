@@ -6,6 +6,7 @@
 - Updating Dart imports when renaming or moving files and directories via LSP (`workspace/willRenameFiles`) is now enabled for all users, including directory moves and multi-file moves (#865)
 - Migrating server lifecycle actions (`Restart Dart Analysis Server`, `Reanalyze Dart Sources`, and cache invalidation) to LSP (`dart/reanalyze` requires Dart SDK 3.14.0-252.0.dev or newer) (#830)
 - Go to Implementation uses JetBrains' upstream LSP navigation when experimental LSP features are enabled; disabling the flag preserves legacy implementation navigation. Gutter navigation and Method Hierarchy are unchanged (#907)
+- Routing Dart Analysis tool window right-click quick fixes through LSP code actions when experimental LSP features are enabled (requires Dart SDK 3.14.0-137.0.dev or newer) (#950)
 
 ### Removed
 - Dead `DartCopyPasteProcessor` (`analysis.getImportedElements` / `edit.importElements`), the non-functional "Update imports on paste" Auto Import setting (disabled in the Dart SDK since 2017), and legacy `completion.existingImports` handling (#923)

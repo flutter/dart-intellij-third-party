@@ -38,6 +38,7 @@ import com.jetbrains.lang.dart.analyzer.DartFileInfo;
 import com.jetbrains.lang.dart.analyzer.DartFileInfoKt;
 import com.jetbrains.lang.dart.assists.AssistUtils;
 import com.jetbrains.lang.dart.assists.DartSourceEditException;
+import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import icons.DartIcons;
 import org.dartlang.analysis.server.protocol.AnalysisErrorFixes;
 import org.dartlang.analysis.server.protocol.DiagnosticMessage;
@@ -148,9 +149,15 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
     menu.getComponent().show(component, x, y);
   }
 
-  private void addQuickFixActions(@NotNull DefaultActionGroup group, @Nullable DartProblem problem) {
+  @VisibleForTesting
+  void addQuickFixActions(@NotNull DefaultActionGroup group, @Nullable DartProblem problem) {
     VirtualFile selectedVFile = problem != null ? problem.getFile() : null;
     if (selectedVFile == null) return;
+
+    if (DartConfigurable.isLspCodeActionsEnabled(myProject)) {
+      group.add(DartProblemsViewLspQuickFixes.createActionGroup(myProject, problem, selectedVFile));
+      return;
+    }
 
     List<SourceChange> selectedProblemSourceChangeFixes = new SmartList<>();
     DartAnalysisServerService.getInstance(myProject)
