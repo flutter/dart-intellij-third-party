@@ -1729,6 +1729,9 @@ private class LspRenameTargetFile(
     # in a dialog when the in-place template can't show the server's placeholder.
     apply_rename_handler_patches(base_dir)
 
+    # 21. (#945 / IJPL-265559) Guard project service lookups during/after project disposal in LspServerManagerImpl and LspServerImpl.
+    apply_disposal_guard_patches(base_dir)
+
     print("Patch applied successfully!")
 
 def apply_implementation_navigation_backport(base_dir):
@@ -2133,6 +2136,111 @@ internal fun startInlineRename("""),
                 rename_content = rename_content.replace(old, new, 1)
             with open(rename_handler_path, "w", encoding="utf-8") as f:
                 f.write(rename_content)
+
+def apply_disposal_guard_patches(base_dir):
+    # 21. Guard project service lookups during/after project disposal in LspServerManagerImpl and
+    # LspServerImpl (#945 / IJPL-265559).
+    # - handleServerStop and refreshCodeLenses can be dropped once IJPL-265559 is fixed in the
+    #   intellij-community sync source.
+    # - refreshInlayHints and LspServerImpl.ensureServerStopped can be dropped once the
+    #   intellij-community sync source includes upstream's disposal guards and IJPL-263459.
+    impl_dir = os.path.join(base_dir, "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl")
+
+    def apply_exact_replacements(file_path, label, replacements):
+        if not os.path.exists(file_path):
+            return
+        with open(file_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        modified = False
+        for old, new in replacements:
+            if new in content:
+                continue
+            if old not in content:
+                raise RuntimeError(f"patch.py step 21 ({label}): patch anchor not found: {old.splitlines()[0]}")
+            content = content.replace(old, new, 1)
+            modified = True
+        if modified:
+            with open(file_path, "w", encoding="utf-8") as f:
+                f.write(content)
+
+    apply_exact_replacements(
+        os.path.join(impl_dir, "LspServerManagerImpl.kt"),
+        "LspServerManagerImpl.kt",
+        [
+            (
+                """    if (lspServer.state == Running) {
+      DaemonCodeAnalyzer.getInstance(project).restart("LspServerManagerImpl.stop")
+    }""",
+                """    // Dart patch (IJPL-265559): skip restarting the daemon when the project is disposing/disposed;
+    // drop once IJPL-265559 is fixed in the intellij-community sync source.
+    if (lspServer.state == Running && !project.isDisposed) {
+      DaemonCodeAnalyzer.getInstance(project).restart("LspServerManagerImpl.stop")
+    }""",
+            ),
+            (
+                """    internal fun refreshInlayHints(project: Project) {
+      ApplicationManager.getApplication().invokeLater {
+        InlayHintsPassFactoryInternal.forceHintsUpdateOnNextPass()
+        DaemonCodeAnalyzer.getInstance(project).restart("LspServerManagerImpl.refreshInlayHints")
+      }
+    }""",
+                """    internal fun refreshInlayHints(project: Project) {
+      // Dart patch (IJPL-265559): skip queued refresh once the project is disposed;
+      // drop once the intellij-community sync source removes this helper (IJPL-263459).
+      ApplicationManager.getApplication().invokeLater({
+        InlayHintsPassFactoryInternal.forceHintsUpdateOnNextPass()
+        DaemonCodeAnalyzer.getInstance(project).restart("LspServerManagerImpl.refreshInlayHints")
+      }, project.disposed)
+    }""",
+            ),
+            (
+                """    internal fun refreshCodeLenses(project: Project) {
+      runInEdt {
+        project.service<CodeVisionHost>()""",
+                """    internal fun refreshCodeLenses(project: Project) {
+      runInEdt {
+        // Dart patch (IJPL-265559): avoid initializing CodeVisionHost after project disposal;
+        // drop once IJPL-265559 is fixed in the intellij-community sync source.
+        if (project.isDisposed) return@runInEdt
+        project.service<CodeVisionHost>()""",
+            ),
+        ],
+    )
+
+    apply_exact_replacements(
+        os.path.join(impl_dir, "LspServerImpl.kt"),
+        "LspServerImpl.kt",
+        [
+            (
+                """      forEachOpenedFile { file ->
+        LspHighlightingApplier.getInstance(project).scheduleHighlightingRefresh(file)
+      }
+      documentSyncManager.clearOpenedFiles()
+      requestExecutor.shutdownNow()
+
+      highlightingCacheRegistry.clearCache()
+
+      LspServerManagerImpl.refreshInlayHints(project)
+      LspServerManagerImpl.refreshCodeLenses(project)""",
+                """      // Dart patch (IJPL-265559): skip UI refreshes when stopping for a disposed project;
+      // matches upstream LspClientImpl.ensureServerStopped and can be dropped on the next sync.
+      if (!project.isDisposed) {
+        forEachOpenedFile { file ->
+          LspHighlightingApplier.getInstance(project).scheduleHighlightingRefresh(file)
+        }
+      }
+      documentSyncManager.clearOpenedFiles()
+      requestExecutor.shutdownNow()
+
+      highlightingCacheRegistry.clearCache()
+
+      if (!project.isDisposed) {
+        LspServerManagerImpl.refreshInlayHints(project)
+        LspServerManagerImpl.refreshCodeLenses(project)
+      }""",
+            ),
+        ],
+    )
 
 if __name__ == "__main__":
     main()

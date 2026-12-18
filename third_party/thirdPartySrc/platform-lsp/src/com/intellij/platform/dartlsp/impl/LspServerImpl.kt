@@ -333,16 +333,22 @@ class LspServerImpl internal constructor(
       logInfo("Stopping LSP server ${if (explicitStop) "normally" else "unexpectedly"}")
       state = if (explicitStop) ShutdownNormally else ShutdownUnexpectedly
 
-      forEachOpenedFile { file ->
-        LspHighlightingApplier.getInstance(project).scheduleHighlightingRefresh(file)
+      // Dart patch (IJPL-265559): skip UI refreshes when stopping for a disposed project;
+      // matches upstream LspClientImpl.ensureServerStopped and can be dropped on the next sync.
+      if (!project.isDisposed) {
+        forEachOpenedFile { file ->
+          LspHighlightingApplier.getInstance(project).scheduleHighlightingRefresh(file)
+        }
       }
       documentSyncManager.clearOpenedFiles()
       requestExecutor.shutdownNow()
 
       highlightingCacheRegistry.clearCache()
 
-      LspServerManagerImpl.refreshInlayHints(project)
-      LspServerManagerImpl.refreshCodeLenses(project)
+      if (!project.isDisposed) {
+        LspServerManagerImpl.refreshInlayHints(project)
+        LspServerManagerImpl.refreshCodeLenses(project)
+      }
     }
 
     shutdownAndExit()
