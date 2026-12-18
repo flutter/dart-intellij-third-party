@@ -105,6 +105,21 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     `bang`, and any other (one that a later SDK adds, say) as `other` until it is added to the
     list in `DartRemotePostfixTemplate`; a test against a real server fails when the server
     has a template that isn't in the list.
+- Uses of Surround With report action events with `place=DartSurroundWith` and
+  `id=Dart.surroundWith.<name>`, from [surroundWith](../ide/surroundWith/ABOUT.md): one of
+  `parentheses`, `notParentheses` (`!(expr)`), `brackets`, `if`, `ifElse`, `while`, `doWhile`,
+  `for`, `tryCatch` and `tryCatchFinally`. Never the code.
+  - Reported once the plugin's surrounder has changed the code; one that fails reports
+    nothing. A surround that is undone afterwards still counts.
+  - One event per use, however many statements or carets it covers (unlike the postfix
+    templates, which report each caret's expansion), and however it was invoked: the Surround
+    With popup, or the editor's floating toolbar, whose Surround menu matches a surrounder by
+    its label (`if`, `try / catch` and `try / catch / finally` match; read from the 2026.1
+    platform, not tried).
+  - Only the plugin's own surrounders. The Surround With popup also lists live templates that
+    take a selection; none of the plugin's templates does, so those are the user's or other
+    plugins', and aren't reported as Surround With events.
+  - The surrounders work on any Dart file, so the events also come from Flutter projects.
 - Clicks on the links of the notifications about the Dart SDK and Dart support report action
   events whose `place` names the notification and whose `id` says what was clicked. The links
   aren't registered actions, so the ids are the plugin's own (`AnalyticsConstants`):
