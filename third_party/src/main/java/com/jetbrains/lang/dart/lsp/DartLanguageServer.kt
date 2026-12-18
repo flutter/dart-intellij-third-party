@@ -56,7 +56,14 @@ interface DartLanguageServer : Lsp4jServer {
 interface DartLanguageClient : LanguageClient {
     @JsonNotification("dart/textDocument/publishClosingLabels")
     fun publishClosingLabels(params: DartPublishClosingLabelsParams)
+
+    @JsonNotification("dart/openUri")
+    fun openUri(params: DartOpenUriParams)
 }
+
+data class DartOpenUriParams(
+    val uri: String? = null
+)
 
 data class DiagnosticServerResult(
     val port: Int

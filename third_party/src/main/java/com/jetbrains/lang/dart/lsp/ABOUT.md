@@ -1,4 +1,4 @@
-<!--* freshness: { reviewed: '2026-11-20' } *-->
+<!--* freshness: { reviewed: '2026-12-15' } *-->
 # lsp
 
 ## Overview
@@ -12,13 +12,15 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
 - `DartBridgeLspServer`: the bridge `DartLanguageServer`. Its KDoc describes the request flow.
 - `DartBridgeLspServerManager`: project service that opens the loopback `ServerSocket` and runs the bridge.
 - `DartLspServerDescriptor`: `ProjectWideLspServerDescriptor` ("Dart (Bridge)") that returns
-  `LspCommunicationChannel.Socket(port, startProcess = false)`. Also defines
+  `LspCommunicationChannel.Socket(port, startProcess = false)`, advertises
+  `experimental.supportsWindowShowMessageRequest` and `initializationOptions.allowOpenUri`, and defines
   `DartLspCodeActionsSupport` (excludes `source` / `source.*` code actions from `Alt+Enter` intentions),
-  `DartLspCompletionSupport`, `DartLspSemanticTokensSupport`, and `DartLsp4jClient`.
+  `DartLspCompletionSupport`, `DartLspSemanticTokensSupport`, and `DartLsp4jClient` (which handles
+  `publishDiagnostics`, `publishClosingLabels`, modal-safe `window/showMessageRequest`, and `dart/openUri`).
 - `DartLspServerSupportProvider`: provider registered in plugin.xml.
 - `DartLanguageServer`: custom protocol extensions (`dart/diagnosticServer`, `dart/connectToDtd`),
-  `DartLanguageClient` (`dart/textDocument/publishClosingLabels`), `DiagnosticServerResult`,
-  `ConnectToDtdParams`, and the `DartLspService` object.
+  `DartLanguageClient` (`dart/textDocument/publishClosingLabels`, `dart/openUri`), `DartOpenUriParams`,
+  `DiagnosticServerResult`, `ConnectToDtdParams`, and the `DartLspService` object.
 - `DartLspDiagnosticConverter`: converts LSP diagnostics into legacy `AnalysisError`s for the
   Dart Analysis tool window and Project View.
 - `DartLspClosingLabelsService` (with `DartPublishClosingLabelsParams`, `DartLspClosingLabel`):
