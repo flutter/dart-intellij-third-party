@@ -34,6 +34,10 @@ project-open startup activity, and the VFS/WorkspaceModel listeners that keep th
 - `DartFileListener`: `AsyncFileListener` that schedules "Dart Packages" library updates.
 - `DartWorkspaceModelChangeListener`: `WorkspaceModelChangeListener` that shares
   "Dart Packages" library upkeep with `DartFileListener`.
+- `DartEditorListener`: project-level `FileEditorManagerListener` registered in `plugin.xml`
+  that triggers `DartSdkUpdateChecker.mayBeCheckForSdkUpdate` on `.dart` / `pubspec.yaml` open
+  and keeps `DartProblemsView`'s active file in sync when the "Dart Analysis" tool window is
+  available (without activating it in non-Dart projects).
 
 ## Subdirectories & Boundaries
 - [./analytics/ABOUT.md](./analytics/ABOUT.md): Dart unified analytics reporting.
