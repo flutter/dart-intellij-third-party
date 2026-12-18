@@ -89,6 +89,22 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     3.4, which can't run the DTD; creations made while the analytics configuration was still
     resolving after the bounded wait, or had failed to resolve (it's retried a minute later,
     but the event isn't); and projects closed before the event could be sent.
+- Uses of the plugin's templates report action events, from [template](../ide/template/ABOUT.md).
+  Never a template's text, what was typed into it, or the code.
+  - Live templates: `place=DartLiveTemplate` and `id=Dart.liveTemplate.<abbreviation>`, one of
+    `iter`, `itar`, `sout`, `soutm`. An event means the platform started the template, however
+    it was invoked (the abbreviation and Tab, completion, or Insert Live Template); one that is
+    cancelled or undone straight away still counts. What counts is a template in the `Dart`
+    group with one of the four abbreviations: a shipped template whose text a user edited
+    still counts, one whose abbreviation or group a user changed doesn't.
+  - Postfix templates: `place=DartPostfixTemplate` and `id=Dart.postfixTemplate.<name>`,
+    reported when the analysis server answered with an edit and applying it didn't fail. With
+    several carets, each caret's expansion is reported. The templates and their names come
+    from the server: `assert`, `else`, `for`, `fori`, `if`, `iter`, `nn`, `not`, `notnull`,
+    `null`, `par`, `return`, `switch`, `try`, `tryon` and `while` are reported by name, `!` as
+    `bang`, and any other (one that a later SDK adds, say) as `other` until it is added to the
+    list in `DartRemotePostfixTemplate`; a test against a real server fails when the server
+    has a template that isn't in the list.
 - Clicks on the links of the notifications about the Dart SDK and Dart support report action
   events whose `place` names the notification and whose `id` says what was clicked. The links
   aren't registered actions, so the ids are the plugin's own (`AnalyticsConstants`):
