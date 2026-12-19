@@ -8,6 +8,7 @@
 - Go to Implementation uses JetBrains' upstream LSP navigation when experimental LSP features are enabled; disabling the flag preserves legacy implementation navigation. Gutter navigation and Method Hierarchy are unchanged (#907)
 
 ### Removed
+- Legacy Bazel and `dart.projects.without.pubspec` support (#884)
 - Dead `DartCopyPasteProcessor` (`analysis.getImportedElements` / `edit.importElements`), the non-functional "Update imports on paste" Auto Import setting (disabled in the Dart SDK since 2017), and legacy `completion.existingImports` handling (#923)
 
 ### Fixed

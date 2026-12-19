@@ -18,7 +18,6 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.Pair;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -45,7 +44,6 @@ import com.jetbrains.lang.dart.ide.runner.server.vmService.frame.DartVmServiceSt
 import com.jetbrains.lang.dart.ide.runner.server.vmService.frame.DartVmServiceSuspendContext;
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.*;
 import com.jetbrains.lang.dart.ide.runner.server.webdev.DartDaemonParserUtil;
-import com.jetbrains.lang.dart.util.DartBazelFileUtil;
 import com.jetbrains.lang.dart.util.DartUrlResolver;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -90,7 +88,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
   private final int myTimeout;
   private final @Nullable VirtualFile myCurrentWorkingDirectory;
   @Nullable String myRemoteProjectRootUri;
-  private @Nullable String myBazelWorkspacePath;
 
   private final @NotNull OpenDartObservatoryUrlAction myOpenObservatoryAction =
     new OpenDartObservatoryUrlAction(null, () -> myVmConnected && !getSession().isStopped());
@@ -574,23 +571,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
       }
     }
 
-    // Bazel / "dart.projects.without.pubspec" case
-    if (Registry.is("dart.projects.without.pubspec", false)) {
-      if (myBazelWorkspacePath == null || !filePath.startsWith(myBazelWorkspacePath)) {
-        final VirtualFile workspaceVFile = DartBazelFileUtil.getBazelWorkspace(file);
-        if (workspaceVFile != null) {
-          myBazelWorkspacePath = workspaceVFile.getPath();
-        }
-      }
-      if (myBazelWorkspacePath != null) {
-        final int libIndex = filePath.lastIndexOf("lib/");
-        if (libIndex != -1) {
-          result.add(DartUrlResolver.PACKAGE_PREFIX +
-                     filePath.substring(myBazelWorkspacePath.length() + 1, libIndex - 1).replace("/", ".") +
-                     "/" + filePath.substring(libIndex + "lib/".length()));
-        }
-      }
-    }
     return result;
   }
 
@@ -611,16 +591,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
         return LocalFileSystem.getInstance().findFileByPath(myCurrentWorkingDirectory.getPath() + relativeFromCWD);
       }
 
-      if (Registry.is("dart.projects.without.pubspec", false) &&
-          myBazelWorkspacePath != null &&
-          uri.startsWith(DartUrlResolver.PACKAGE_PREFIX)) {
-        final int slashIndex = uri.indexOf('/');
-        if (slashIndex != -1) {
-          final String packageName = uri.substring(DartUrlResolver.PACKAGE_PREFIX.length(), slashIndex).replace('.', '/');
-          return LocalFileSystem.getInstance()
-            .findFileByPath(myBazelWorkspacePath + "/" + packageName + "/lib" + uri.substring(slashIndex));
-        }
-      }
       return myDartUrlResolver.findFileByDartUrl(uri);
     });
 

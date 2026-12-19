@@ -4,7 +4,6 @@ package com.jetbrains.lang.dart.ide.errorTreeView;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.NlsSafe;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.HtmlBuilder;
 import com.intellij.openapi.util.text.HtmlChunk;
 import com.intellij.openapi.util.text.StringUtil;
@@ -16,7 +15,6 @@ import com.intellij.util.concurrency.annotations.RequiresBackgroundThread;
 import com.intellij.util.concurrency.annotations.RequiresReadLock;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.analyzer.*;
-import com.jetbrains.lang.dart.util.DartBuildFileUtil;
 import com.jetbrains.lang.dart.util.PubspecYamlUtil;
 import org.dartlang.analysis.server.protocol.AnalysisError;
 import org.dartlang.analysis.server.protocol.DiagnosticMessage;
@@ -117,9 +115,7 @@ public class DartProblem {
     else {
       contentRoot = ProjectRootManager.getInstance(myProject).getFileIndex().getContentRootForFile(file, false);
 
-      final VirtualFile pubspec = Registry.is("dart.projects.without.pubspec", false)
-                                  ? DartBuildFileUtil.findPackageRootBuildFile(myProject, file)
-                                  : PubspecYamlUtil.findPubspecYamlFile(myProject, file);
+      final VirtualFile pubspec = PubspecYamlUtil.findPubspecYamlFile(myProject, file);
       if (pubspec == null) {
         dartPackageName = null;
         if (contentRoot == null) {
@@ -133,9 +129,7 @@ public class DartProblem {
         }
       }
       else {
-        final String projectName = Registry.is("dart.projects.without.pubspec", false)
-                                   ? DartBuildFileUtil.getDartProjectName(pubspec)
-                                   : PubspecYamlUtil.getDartProjectName(pubspec);
+        final String projectName = PubspecYamlUtil.getDartProjectName(pubspec);
         dartPackageName = projectName != null ? projectName : "%unnamed%";
         packageRoot = pubspec.getParent();
         final String relativePath = VfsUtilCore.getRelativePath(file, pubspec.getParent(), File.separatorChar);

@@ -7,7 +7,6 @@ import com.intellij.openapi.options.SettingsEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.openapi.util.io.FileUtil;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -119,13 +118,13 @@ public class DartTestConfigurationEditorForm extends SettingsEditor<DartTestRunC
     myTestNameField.setVisible(scope == GROUP_OR_TEST_BY_NAME);
 
     boolean folderMode = scope == FOLDER;
-    boolean projectWithoutPubspec = Registry.is("dart.projects.without.pubspec", false);
     myFileField.setVisible(!folderMode);
     myTestFileLabel.setVisible(!folderMode);
     myDirField.setVisible(folderMode);
     myDirLabel.setVisible(folderMode);
-    myTargetNameField.setVisible(folderMode && projectWithoutPubspec);
-    myTargetNameLabel.setVisible(folderMode && projectWithoutPubspec);
+    // The target name only applied to projects without pubspec (Bazel), which are no longer supported.
+    myTargetNameField.setVisible(false);
+    myTargetNameLabel.setVisible(false);
   }
 
   private void onTestDirChanged(Project project) {

@@ -10,7 +10,6 @@ import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.Couple;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -20,7 +19,6 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.io.URLUtil;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil;
-import com.jetbrains.lang.dart.util.DartBuildFileUtil;
 import com.jetbrains.lang.dart.util.PubspecYamlUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -139,9 +137,7 @@ public class DartServerRootsHandler {
   }
 
   private @NotNull String getEnclosingDartPackageDirectoryPath(@NotNull VirtualFile vFile) {
-    final VirtualFile pubspec = Registry.is("dart.projects.without.pubspec", false)
-                                ? DartBuildFileUtil.findPackageRootBuildFile(myProject, vFile)
-                                : PubspecYamlUtil.findPubspecYamlFile(myProject, vFile);
+    final VirtualFile pubspec = PubspecYamlUtil.findPubspecYamlFile(myProject, vFile);
     // temp var to make sure that value is initialized
     final VirtualFile packageRoot;
     if (pubspec == null) {

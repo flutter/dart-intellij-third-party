@@ -24,7 +24,6 @@ import com.intellij.execution.ui.ConsoleView;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.io.FileUtil;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.util.text.Strings;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -104,46 +103,33 @@ public class DartTestRunningState extends DartCommandLineRunningState {
     StringBuilder builder = new StringBuilder();
     builder.append(RUN_COMMAND);
 
-    final boolean projectWithoutPubspec = Registry.is("dart.projects.without.pubspec", false);
-    final String targetName = params.getTargetName();
     final String testRunnerOptions = params.getTestRunnerOptions();
 
-    if (projectWithoutPubspec &&
-        params.getScope() == DartTestRunnerParameters.Scope.FOLDER &&
-        targetName != null &&
-        !targetName.isEmpty()) {
-      builder.append(" ").append(":").append(targetName).append(" ").append(EXPANDED_REPORTER_OPTION);
-      if (Strings.isNotEmpty(testRunnerOptions)) {
-        builder.append(" ").append(testRunnerOptions);
-      }
+    builder.append(' ').append(TEST_PACKAGE_SPEC);
+    builder.append(' ').append(EXPANDED_REPORTER_OPTION);
+    if (Strings.isNotEmpty(testRunnerOptions)) {
+      builder.append(" ").append(testRunnerOptions);
+    }
+
+    final String filePath = params.getFilePath();
+    if (filePath != null && filePath.contains(" ")) {
+      builder.append(" \"").append(filePath).append('\"');
     }
     else {
-      builder.append(' ').append(TEST_PACKAGE_SPEC);
-      builder.append(' ').append(EXPANDED_REPORTER_OPTION);
-      if (Strings.isNotEmpty(testRunnerOptions)) {
-        builder.append(" ").append(testRunnerOptions);
-      }
+      builder.append(' ').append(filePath);
+    }
 
-      final String filePath = params.getFilePath();
-      if (filePath != null && filePath.contains(" ")) {
-        builder.append(" \"").append(filePath).append('\"');
-      }
-      else {
-        builder.append(' ').append(filePath);
-      }
+    if (params.getScope() == DartTestRunnerParameters.Scope.GROUP_OR_TEST_BY_NAME) {
+      builder.append(" -N \"").append(StringUtil.notNullize(params.getTestName())).append("\"");
+    }
 
-      if (params.getScope() == DartTestRunnerParameters.Scope.GROUP_OR_TEST_BY_NAME) {
-        builder.append(" -N \"").append(StringUtil.notNullize(params.getTestName())).append("\"");
+    if (params.getScope() == DartTestRunnerParameters.Scope.MULTIPLE_NAMES) {
+      final String regex = StringUtil.notNullize(params.getTestName());
+      // may be empty only in case of Rerun Failed Tests when there are no failed ones yet
+      if (regex.isEmpty()) {
+        throw new ExecutionException(DartBundle.message("dialog.message.no.tests.to.run"));
       }
-
-      if (params.getScope() == DartTestRunnerParameters.Scope.MULTIPLE_NAMES) {
-        final String regex = StringUtil.notNullize(params.getTestName());
-        // may be empty only in case of Rerun Failed Tests when there are no failed ones yet
-        if (regex.isEmpty()) {
-          throw new ExecutionException(DartBundle.message("dialog.message.no.tests.to.run"));
-        }
-        builder.append(" -n \"").append(regex).append("\"");
-      }
+      builder.append(" -n \"").append(regex).append("\"");
     }
 
     params.setArguments(builder.toString());

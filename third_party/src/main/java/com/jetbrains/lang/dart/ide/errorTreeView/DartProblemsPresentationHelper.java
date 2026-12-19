@@ -5,10 +5,8 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.Comparing;
-import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.jetbrains.lang.dart.DartBundle;
-import com.jetbrains.lang.dart.util.DartBuildFileUtil;
 import com.jetbrains.lang.dart.util.PubspecYamlUtil;
 import org.dartlang.analysis.server.protocol.AnalysisErrorSeverity;
 import org.jetbrains.annotations.Nls;
@@ -166,9 +164,7 @@ public class DartProblemsPresentationHelper {
       packageRoot = null;
     }
     else {
-      final VirtualFile pubspec = Registry.is("dart.projects.without.pubspec", false)
-                                  ? DartBuildFileUtil.findPackageRootBuildFile(myProject, myCurrentFile)
-                                  : PubspecYamlUtil.findPubspecYamlFile(myProject, myCurrentFile);
+      final VirtualFile pubspec = PubspecYamlUtil.findPubspecYamlFile(myProject, myCurrentFile);
       if (pubspec == null) {
         packageRoot = ProjectFileIndex.getInstance(myProject).getContentRootForFile(myCurrentFile, false);
       }
