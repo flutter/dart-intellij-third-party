@@ -207,7 +207,9 @@ class LspServerManagerImpl internal constructor(private val project: Project, in
       // By the way, maybe try to auto-restart the server a couple of times if it has shutdown unexpectedly?
     }
 
-    if (lspServer.state == Running) {
+    // Dart patch (IJPL-265559): skip restarting the daemon when the project is disposing/disposed;
+    // drop once IJPL-265559 is fixed in the intellij-community sync source.
+    if (lspServer.state == Running && !project.isDisposed) {
       DaemonCodeAnalyzer.getInstance(project).restart("LspServerManagerImpl.stop")
     }
   }
@@ -319,10 +321,12 @@ class LspServerManagerImpl internal constructor(private val project: Project, in
     }
 
     internal fun refreshInlayHints(project: Project) {
-      ApplicationManager.getApplication().invokeLater {
+      // Dart patch (IJPL-265559): skip queued refresh once the project is disposed;
+      // drop once the intellij-community sync source removes this helper (IJPL-263459).
+      ApplicationManager.getApplication().invokeLater({
         InlayHintsPassFactoryInternal.forceHintsUpdateOnNextPass()
         DaemonCodeAnalyzer.getInstance(project).restart("LspServerManagerImpl.refreshInlayHints")
-      }
+      }, project.disposed)
     }
 
     internal suspend fun refreshInlayHints(project: Project, file: VirtualFile, reason: Any) {
@@ -342,6 +346,9 @@ class LspServerManagerImpl internal constructor(private val project: Project, in
 
     internal fun refreshCodeLenses(project: Project) {
       runInEdt {
+        // Dart patch (IJPL-265559): avoid initializing CodeVisionHost after project disposal;
+        // drop once IJPL-265559 is fixed in the intellij-community sync source.
+        if (project.isDisposed) return@runInEdt
         project.service<CodeVisionHost>()
           .invalidateProvider(
             CodeVisionHost.LensInvalidateSignal(null, listOf(LSP_CODE_VISION_PROVIDER_ID))

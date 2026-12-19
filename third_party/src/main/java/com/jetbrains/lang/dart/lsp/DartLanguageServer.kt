@@ -15,9 +15,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.sdk.DartSdk
 import org.eclipse.lsp4j.Location
-import org.eclipse.lsp4j.RenameFilesParams
 import org.eclipse.lsp4j.TextDocumentPositionParams
-import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.services.LanguageClient
@@ -44,6 +42,12 @@ interface DartLanguageServer : Lsp4jServer {
      */
     @JsonRequest("dart/connectToDtd")
     fun connectToDtd(params: ConnectToDtdParams): CompletableFuture<Any>
+	
+	/**
+     * Forces re-reading of all potentially changed files, clearing of caches, and re-analysis of everything.
+     */
+    @JsonRequest("dart/reanalyze")
+    fun reanalyze(): CompletableFuture<Any>
 }
 
 /**
@@ -76,20 +80,10 @@ object DartLspService {
 
     @JvmStatic
     fun getDiagnosticServerPort(project: Project): CompletableFuture<Int?> {
-        return CompletableFuture.supplyAsync({
-            if (project.isDisposed) return@supplyAsync null
-            val server = LspServerManager.getInstance(project)
-                .getServersForProvider(DartLspServerSupportProvider::class.java)
-                .firstOrNull() ?: return@supplyAsync null
-            var port: Int? = null
-            ProgressManager.getInstance().executeNonCancelableSection {
-                val result = server.sendRequestSync { (it as DartLanguageServer).diagnosticServer() }
-                port = result?.port
-            }
-            port
-        }, AppExecutorUtil.getAppExecutorService())
+        return sendRequestAsync(project) {
+            (it as DartLanguageServer).diagnosticServer()
+        }.thenApply { it?.port }
     }
-
     @JvmStatic
     fun connectToDtd(project: Project, uri: String): CompletableFuture<Any?> {
         return CompletableFuture.supplyAsync({
@@ -142,17 +136,26 @@ object DartLspService {
     }
 
     @JvmStatic
-    fun willRenameFiles(project: Project, params: RenameFilesParams): CompletableFuture<WorkspaceEdit?> {
-        return CompletableFuture.supplyAsync({
+    fun reanalyze(project: Project): CompletableFuture<Boolean> {
+        return sendRequestAsync(project) {
+            (it as DartLanguageServer).reanalyze().thenApply { true }
+        }.thenApply { it == true }
+    }
+
+    private fun <T> sendRequestAsync(
+        project: Project,
+        request: (Lsp4jServer) -> CompletableFuture<T>,
+    ) : CompletableFuture<T?> {
+        return CompletableFuture.supplyAsync ({
             if (project.isDisposed) return@supplyAsync null
             val server = LspServerManager.getInstance(project)
                 .getServersForProvider(DartLspServerSupportProvider::class.java)
                 .firstOrNull() ?: return@supplyAsync null
-            var edit: WorkspaceEdit? = null
+            var result: T? = null
             ProgressManager.getInstance().executeNonCancelableSection {
-                edit = server.sendRequestSync { it.workspaceService.willRenameFiles(params) }
+                result = server.sendRequestSync(lsp4jSender = request)
             }
-            edit
+            result
         }, AppExecutorUtil.getAppExecutorService())
     }
 }

@@ -13,8 +13,10 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ex.ApplicationManagerEx
 import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.project.Project
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.logging.PluginLogger
@@ -53,9 +55,11 @@ import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.FileOperationFilter
 import org.eclipse.lsp4j.FileOperationOptions
 import org.eclipse.lsp4j.FileOperationPattern
+import org.eclipse.lsp4j.FileOperationPatternKind
 import org.eclipse.lsp4j.FileOperationsServerCapabilities
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.HoverParams
+import org.eclipse.lsp4j.ImplementationParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.InitializedParams
@@ -63,13 +67,19 @@ import org.eclipse.lsp4j.InlayHint
 import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
+import org.eclipse.lsp4j.PrepareRenameDefaultBehavior
+import org.eclipse.lsp4j.PrepareRenameParams
+import org.eclipse.lsp4j.PrepareRenameResult
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.SemanticTokens
 import org.eclipse.lsp4j.SemanticTokensLegend
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.ReferenceParams
 import org.eclipse.lsp4j.RenameFilesParams
+import org.eclipse.lsp4j.RenameOptions
+import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.ServerCapabilities
 import org.eclipse.lsp4j.SignatureHelp
 import org.eclipse.lsp4j.SignatureHelpOptions
@@ -87,7 +97,9 @@ import org.eclipse.lsp4j.WorkspaceServerCapabilities
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.jsonrpc.messages.Either3
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.services.LanguageClient
 import org.eclipse.lsp4j.services.LanguageClientAware
 import org.eclipse.lsp4j.services.TextDocumentService
@@ -96,6 +108,7 @@ import java.lang.reflect.Type
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * DartBridgeLspServer acts as a lightweight translation bridge between the JetBrains LSP client
@@ -133,6 +146,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         private const val LSP_NOTIFICATION_EVENT = "lsp.notification"
         private const val LSP_RESPONSE_KEY = "lspResponse"
         private const val JSONRPC_VERSION = "2.0"
+        private const val DEFAULT_LEGEND_TIMEOUT_MS = 3_000L
         
         // We use a JSON handler with default lsp4j configuration to serialize/deserialize lsp4j objects.
         private val JSON_HANDLER = MessageJsonHandler(mapOf())
@@ -143,12 +157,17 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
     private var client: LanguageClient? = null
     @Volatile
     private var initialized: Boolean = false
+    private val lifecycleLock = Any()
+    private val stopped = AtomicBoolean(false)
+    internal val isStopped: Boolean
+        get() = stopped.get()
     internal val isClientConnected: Boolean
         get() = client != null
     private val pendingRequests = ConcurrentHashMap<String, PendingRequest<*>>()
     @Volatile
     var isSemanticTokensAdvertised: Boolean = false
         private set
+    @Volatile
     private var dasMessageListener: ResponseListener? = null
 
     private val das: DartAnalysisServerService
@@ -244,12 +263,15 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                 handleWorkspaceConfiguration(this.client, dasRequestId, msgObj)
                 return
             }
+            if (method == "workspace/applyEdit") {
+                handleApplyEdit(this.client, dasRequestId, msgObj)
+                return
+            }
             val client = this.client ?: return
             // Parse and forward notifications/requests to the LSP client proxy using lsp4j.
             when (method) {
                 "textDocument/publishDiagnostics" -> handlePublishDiagnostics(client, msgObj)
                 "dart/textDocument/publishClosingLabels" -> handlePublishClosingLabels(client, msgObj)
-                "workspace/applyEdit" -> handleApplyEdit(client, dasRequestId, msgObj)
                 else -> logger.debug("Ignored notification/request from DAS: $method")
             }
         } catch (e: Exception) {
@@ -271,11 +293,27 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         }
     }
 
-    private fun handleApplyEdit(client: LanguageClient, dasRequestId: String?, msgObj: JsonObject) {
+    private fun handleApplyEdit(client: LanguageClient?, dasRequestId: String?, msgObj: JsonObject) {
         val paramsObj = msgObj.get("params")
-        val params = GSON.fromJson(paramsObj, ApplyWorkspaceEditParams::class.java)
+        val params = try {
+            GSON.fromJson(paramsObj, ApplyWorkspaceEditParams::class.java)
+        } catch (e: Throwable) {
+            logger.warn("Failed to parse workspace/applyEdit params", e)
+            null
+        }
         val lspId = msgObj.get("id")
-        client.applyEdit(params).whenComplete { response, error ->
+
+        val future = if (!stopped.get() && client != null && params != null) {
+            try {
+                client.applyEdit(params)
+            } catch (e: Throwable) {
+                CompletableFuture.failedFuture(e)
+            }
+        } else {
+            CompletableFuture.failedFuture(IllegalStateException("LSP Client is not available"))
+        }
+
+        future.whenComplete { response, error ->
             if (dasRequestId != null) {
                 val lspResponse = JsonObject().apply {
                     addProperty("jsonrpc", JSONRPC_VERSION)
@@ -323,7 +361,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         val items = parsedParams?.items
         val itemCount = items?.size ?: rawItemsCount
         val lspId = msgObj.get("id")
-        val future = if (client != null && parsedParams != null) {
+        val future = if (!stopped.get() && client != null && parsedParams != null) {
             parsedParams.items = items ?: emptyList()
             try {
                 client.configuration(parsedParams)
@@ -367,38 +405,73 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         }
     }
 
+    private fun shuttingDownException(): ResponseErrorException =
+        ResponseErrorException(ResponseError(ResponseErrorCode.RequestCancelled, "LSP bridge is shutting down", null))
+
     fun stop() {
-        client = null
-        dasMessageListener?.let {
-            das.removeResponseListener(it)
-            dasMessageListener = null
-        }
-        pendingRequests.forEach { (_, pending) ->
-            pending.future.cancel(true)
-        }
-        pendingRequests.clear()
-        if (initialized) {
+        stop(asyncCancelOnEdt = true)
+    }
+
+    private fun stop(asyncCancelOnEdt: Boolean) {
+        val wasInitialized: Boolean
+        val wasSemanticTokensAdvertised: Boolean
+        synchronized(lifecycleLock) {
+            if (!stopped.compareAndSet(false, true)) return
+            dasMessageListener?.let {
+                das.removeResponseListener(it)
+                dasMessageListener = null
+            }
+            client = null
+            wasInitialized = initialized
             initialized = false
+            wasSemanticTokensAdvertised = isSemanticTokensAdvertised
+            isSemanticTokensAdvertised = false
+        }
+        val pendingToCancel = pendingRequests.values.toList()
+        pendingRequests.clear()
+        if (pendingToCancel.isNotEmpty()) {
+            val cancelAll = Runnable { pendingToCancel.forEach { it.future.cancel(true) } }
+            val app = ApplicationManager.getApplication()
+            if (asyncCancelOnEdt && app != null && app.isDispatchThread) {
+                app.executeOnPooledThread(cancelAll)
+            } else {
+                cancelAll.run()
+            }
+        }
+        if (wasInitialized) {
             das.updateClientCapabilities(false)
         }
-        isSemanticTokensAdvertised = false
-        das.setSemanticTokensAdvertised(false)
+        if (wasSemanticTokensAdvertised) {
+            das.setSemanticTokensAdvertised(false)
+        }
     }
 
     // --- LanguageServer Implementation ---
 
     // Overridable in tests.
     internal var isLspHighlightingEnabled: () -> Boolean = { DartAnalysisServerService.isLspHighlightingEnabled(project) }
+    internal var legendTimeoutMs: Long = DEFAULT_LEGEND_TIMEOUT_MS
 
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
-        logger.info("Initialize called")
-        initialized = true
+        synchronized(lifecycleLock) {
+            if (stopped.get()) {
+                return CompletableFuture.failedFuture(shuttingDownException())
+            }
+            logger.info("Initialize called")
+            initialized = true
+        }
         das.updateClientCapabilities(true)
+        if (stopped.get()) {
+            if (!project.isDisposed) {
+                das.updateClientCapabilities()
+            }
+            return CompletableFuture.failedFuture(shuttingDownException())
+        }
         val legendFuture = das.semanticTokensLegendFuture
         val legendCompletableFuture = when {
             !isLspHighlightingEnabled() -> CompletableFuture.completedFuture(null)
             legendFuture.isDone -> CompletableFuture.completedFuture(das.semanticTokensLegend)
-            das.isServerProcessActive -> legendFuture.copy().completeOnTimeout(null, 3, TimeUnit.SECONDS)
+            das.isServerProcessActive -> legendFuture.copy().completeOnTimeout(null, legendTimeoutMs, TimeUnit.MILLISECONDS)
             else -> CompletableFuture.completedFuture(null)
         }
 
@@ -407,6 +480,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                 setHoverProvider(true)
                 setDefinitionProvider(true)
                 setTypeDefinitionProvider(true)
+                setImplementationProvider(true)
                 setDocumentHighlightProvider(true)
                 setInlayHintProvider(true)
                 setTypeHierarchyProvider(true)
@@ -424,7 +498,18 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                     })
                 }
                 val fileOperationsCaps = FileOperationsServerCapabilities().apply {
-                    willRename = FileOperationOptions(listOf(FileOperationFilter(FileOperationPattern("**/*"))))
+                    willRename = FileOperationOptions(
+                        listOf(
+                            FileOperationFilter(
+                                FileOperationPattern("**/*.dart").apply { matches = FileOperationPatternKind.File },
+                                "file"
+                            ),
+                            FileOperationFilter(
+                                FileOperationPattern("**/*").apply { matches = FileOperationPatternKind.Folder },
+                                "file"
+                            )
+                        )
+                    )
                 }
                 workspace = WorkspaceServerCapabilities().apply {
                     fileOperations = fileOperationsCaps
@@ -439,6 +524,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                         )
                     )
                 )
+                setRenameProvider(RenameOptions(true))
                 setExecuteCommandProvider(ExecuteCommandOptions())
                 // Include "," in triggerCharacters (not only retriggerCharacters) because
                 // LspServerImpl.getSignatureHelpTriggerCharacters only inspects triggerCharacters.
@@ -446,8 +532,18 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
                 // Add other capabilities as we support them.
             }
             val advertised = serverLegend != null
-            isSemanticTokensAdvertised = advertised
+            synchronized(lifecycleLock) {
+                if (stopped.get()) {
+                    throw shuttingDownException()
+                }
+                isSemanticTokensAdvertised = advertised
+            }
             das.setSemanticTokensAdvertised(advertised)
+            if (stopped.get()) {
+                val currentAdvertised = !project.isDisposed && project.serviceIfCreated<DartBridgeLspServerManager>()?.isSemanticTokensAdvertised == true
+                das.isSemanticTokensAdvertised = currentAdvertised
+                throw shuttingDownException()
+            }
             InitializeResult(capabilities)
         }
     }
@@ -458,7 +554,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
 
     override fun shutdown(): CompletableFuture<Any> {
         logger.info("Shutdown called")
-        stop()
+        stop(asyncCancelOnEdt = false)
         return CompletableFuture.completedFuture(null)
     }
 
@@ -488,6 +584,15 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         val type = object : TypeToken<List<LocationLink>>() {}.type
         return forwardRequest<List<LocationLink>>("textDocument/typeDefinition", params, type).thenApply { links ->
             Either.forRight(links ?: emptyList())
+        }
+    }
+
+    // The shared DAS implementation handler returns Locations (not definition's negotiated LocationLinks).
+    // It is available by Dart 3.4.0; no recent-SDK gate is needed.
+    override fun implementation(params: ImplementationParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> {
+        val type = object : TypeToken<List<Location>>() {}.type
+        return forwardRequest<List<Location>>("textDocument/implementation", params, type).thenApply { locations ->
+            Either.forLeft(locations ?: emptyList())
         }
     }
 
@@ -574,6 +679,10 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         }
     }
 
+    override fun reanalyze(): CompletableFuture<Any> {
+        return forwardRequest("dart/reanalyze", null, Any::class.java)
+    }
+
     // Note: We advertise codeActionLiteralSupport in server.setClientCapabilities (see DartAnalysisServerService.buildLspCapabilities)
     // so DAS is guaranteed to return List<CodeAction> for textDocument/codeAction.
     override fun codeAction(params: CodeActionParams): CompletableFuture<List<Either<Command, CodeAction>>> {
@@ -615,6 +724,29 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
     }
 
     // --- WorkspaceService Implementation ---
+
+    override fun prepareRename(
+        params: PrepareRenameParams
+    ): CompletableFuture<Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>> {
+        // The result is one of three shapes; Gson can't pick the right one for an Either3, so it is converted by hand.
+        return forwardRequest<JsonElement?>("textDocument/prepareRename", params, JsonElement::class.java)
+            .thenApply { toPrepareRenameResult(it) }
+    }
+
+    override fun rename(params: RenameParams): CompletableFuture<WorkspaceEdit> {
+        return forwardRequest("textDocument/rename", params, WorkspaceEdit::class.java)
+    }
+
+    private fun toPrepareRenameResult(
+        json: JsonElement?
+    ): Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>? {
+        val obj = json?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        return when {
+            obj.has("placeholder") -> Either3.forSecond(GSON.fromJson(obj, PrepareRenameResult::class.java))
+            obj.has("defaultBehavior") -> Either3.forThird(GSON.fromJson(obj, PrepareRenameDefaultBehavior::class.java))
+            else -> Either3.forFirst(GSON.fromJson(obj, Range::class.java))
+        }
+    }
 
     override fun willRenameFiles(params: RenameFilesParams): CompletableFuture<WorkspaceEdit> {
         return forwardRequest("workspace/willRenameFiles", params, WorkspaceEdit::class.java)
@@ -684,8 +816,10 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
     }
 
     private fun <T> forwardRequest(method: String, params: Any?, responseType: Type): CompletableFuture<T> {
+        if (stopped.get()) {
+            return CompletableFuture.failedFuture(shuttingDownException())
+        }
         val future = CompletableFuture<T>()
-        
         val ready = if (das.isServerProcessActive) {
             true
         } else {
@@ -710,6 +844,11 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         pendingRequests[legacyId] = pending
         future.whenComplete { _, _ ->
             pendingRequests.remove(legacyId, pending)
+        }
+        if (stopped.get()) {
+            pendingRequests.remove(legacyId, pending)
+            future.completeExceptionally(shuttingDownException())
+            return future
         }
 
         val lspRequest = JsonObject().apply {
@@ -754,6 +893,7 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
      * never comes.
      */
     internal fun forwardNotification(method: String, params: Any): Boolean {
+        if (stopped.get()) { return false }
         val lspNotification = JsonObject().apply {
             addProperty("jsonrpc", JSONRPC_VERSION)
             addProperty("method", method)

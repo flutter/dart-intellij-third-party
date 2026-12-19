@@ -12,7 +12,6 @@ import com.google.dart.server.FindElementReferencesConsumer;
 import com.google.dart.server.FormatConsumer;
 import com.google.dart.server.GetAssistsConsumer;
 import com.google.dart.server.GetFixesConsumer;
-import com.google.dart.server.GetImportedElementsConsumer;
 import com.google.dart.server.GetPostfixCompletionConsumer;
 import com.google.dart.server.GetRefactoringConsumer;
 import com.google.dart.server.GetServerPortConsumer;
@@ -22,7 +21,6 @@ import com.google.dart.server.GetSuggestionDetailsConsumer2;
 import com.google.dart.server.GetSuggestionsConsumer;
 import com.google.dart.server.GetSuggestionsConsumer2;
 import com.google.dart.server.GetTypeHierarchyConsumer;
-import com.google.dart.server.ImportElementsConsumer;
 import com.google.dart.server.ListPostfixCompletionTemplatesConsumer;
 import com.google.dart.server.OrganizeDirectivesConsumer;
 import com.google.dart.server.RequestListener;
@@ -123,7 +121,6 @@ import org.dartlang.analysis.server.protocol.Element;
 import org.dartlang.analysis.server.protocol.HighlightRegion;
 import org.dartlang.analysis.server.protocol.ImplementedClass;
 import org.dartlang.analysis.server.protocol.ImplementedMember;
-import org.dartlang.analysis.server.protocol.ImportedElements;
 import org.dartlang.analysis.server.protocol.IncludedSuggestionRelevanceTag;
 import org.dartlang.analysis.server.protocol.IncludedSuggestionSet;
 import org.dartlang.analysis.server.protocol.NavigationRegion;
@@ -190,6 +187,9 @@ public final class DartAnalysisServerService implements Disposable {
   public static final String MIN_LSP_INLAY_HINTS_SDK_VERSION = "3.14.0-139.0.dev";
   public static final String MIN_LSP_CLOSING_LABELS_SDK_VERSION = "3.14.0-219.0.dev";
   public static final String MIN_LSP_COMPLETION_SDK_VERSION = "3.14.0-226.0.dev";
+  // textDocument/prepareRename and textDocument/rename are available over LSP-over-Legacy since dart-lang/sdk@3e33bc81443
+  // (no protocol version bump).
+  public static final String MIN_LSP_RENAME_SDK_VERSION = "3.14.0-252.0.dev";
   // The first Dart SDK with dart-lang/sdk@6700ccc4316 (Analysis Server API 1.41.0), which accepts
   // `workspace/didChangeConfiguration` from the client as an `lsp.notification`. An older server
   // logs that notification as an error, so it must not be sent at all.
@@ -201,6 +201,9 @@ public final class DartAnalysisServerService implements Disposable {
   // The first Dart SDK with dart-lang/sdk@d31d8fa0721 (Analysis Server API 1.43.0), which returns
   // semanticTokensProvider in server.setClientCapabilities response for LSP-over-Legacy clients.
   public static final String MIN_LSP_HIGHLIGHTING_SDK_VERSION = "3.15.0-67.0.dev";
+  // The first Dart SDK with dart-lang/sdk@3e33bc81443c, which enables dart/reanalyze for
+  // LSP-over-Legacy clients.
+  public static final String MIN_LSP_REANALYZE_SDK_VERSION = "3.14.0-252.0.dev";
 
   private static final long UPDATE_FILES_TIMEOUT = 300;
 
@@ -213,7 +216,6 @@ public final class DartAnalysisServerService implements Disposable {
   private static final long GET_ASSISTS_TIMEOUT = TimeUnit.MILLISECONDS.toMillis(1000);
   private static final long GET_FIXES_TIMEOUT_EDT = TimeUnit.MILLISECONDS.toMillis(100);
   private static final long GET_FIXES_TIMEOUT = TimeUnit.MILLISECONDS.toMillis(1000);
-  private static final long IMPORTED_ELEMENTS_TIMEOUT = TimeUnit.MILLISECONDS.toMillis(100);
   private static final long POSTFIX_COMPLETION_TIMEOUT = TimeUnit.MILLISECONDS.toMillis(100);
   private static final long POSTFIX_INITIALIZATION_TIMEOUT = TimeUnit.MILLISECONDS.toMillis(5000);
   private static final long STATEMENT_COMPLETION_TIMEOUT = TimeUnit.MILLISECONDS.toMillis(100);
@@ -301,11 +303,6 @@ public final class DartAnalysisServerService implements Disposable {
     }
 
     @Override
-    public void computedExistingImports(@NotNull String filePathSD, @NotNull Map<String, Map<String, Set<String>>> existingImports) {
-      myServerData.computedExistingImports(filePathSD, existingImports);
-    }
-
-    @Override
     public void computedErrors(@NotNull String filePathOrUri, @NotNull List<AnalysisError> errors) {
       processComputedErrors(filePathOrUri, errors, true);
     }
@@ -372,7 +369,7 @@ public final class DartAnalysisServerService implements Disposable {
                                    final @Nullable String libraryFilePathSD) {
       synchronized (myCompletionInfos) {
         myCompletionInfos.add(new CompletionInfo(completionId, replacementOffset, replacementLength, completions, includedSuggestionSets,
-                                                 includedElementKinds, includedSuggestionRelevanceTags, isLast, libraryFilePathSD));
+                                                 includedElementKinds, includedSuggestionRelevanceTags, isLast));
         myCompletionInfos.notifyAll();
       }
     }
@@ -682,6 +679,12 @@ public final class DartAnalysisServerService implements Disposable {
       textDocument.add("completion", completion);
     }
 
+    if (isDartSdkVersionSufficientForLspRename(sdkVersion)) {
+      JsonObject rename = new JsonObject();
+      rename.addProperty("prepareSupport", true);
+      textDocument.add("rename", rename);
+    }
+
     if (supportsLspClosingLabels) {
       JsonObject experimental = lspCapabilities.has("experimental")
                                 ? lspCapabilities.getAsJsonObject("experimental")
@@ -729,6 +732,14 @@ public final class DartAnalysisServerService implements Disposable {
     return sdk != null && isDartSdkVersionSufficientForLspNavigation(sdk.getVersion());
   }
 
+  public static boolean isLegacyNavigationNeeded(final @NotNull Project project) {
+    // Keep legacy navigation regions and DartResolver active until all legacy consumers are replaced:
+    // - DartInlineHandler still reads cached navigation regions until LSP code actions are enabled.
+    // - Platform in-place rename for local variables calls DartReferenceImpl.isReferenceTo -> resolve()
+    //   until LSP rename is enabled (DartServerRenameHandler steps aside for LocalSearchScope).
+    return !isLspNavigationEnabled(project) || !isLspCodeActionsEnabled(project) || !isLspRenameEnabled(project);
+  }
+
   public static boolean isDartSdkVersionSufficientForLspCompletion(@NotNull String sdkVersion) {
     return DartSdkUpdateChecker.compareDartSdkVersions(sdkVersion, MIN_LSP_COMPLETION_SDK_VERSION) >= 0;
   }
@@ -739,6 +750,18 @@ public final class DartAnalysisServerService implements Disposable {
     }
     final DartSdk sdk = DartSdk.getDartSdk(project);
     return sdk != null && isDartSdkVersionSufficientForLspCompletion(sdk.getVersion());
+  }
+
+  public static boolean isDartSdkVersionSufficientForLspRename(@NotNull String sdkVersion) {
+    return DartSdkUpdateChecker.compareDartSdkVersions(sdkVersion, MIN_LSP_RENAME_SDK_VERSION) >= 0;
+  }
+
+  public static boolean isLspRenameEnabled(final @NotNull Project project) {
+    if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
+      return false;
+    }
+    final DartSdk sdk = DartSdk.getDartSdk(project);
+    return sdk != null && isDartSdkVersionSufficientForLspRename(sdk.getVersion());
   }
 
   public static boolean isDartSdkVersionSufficientForLspPublishDiagnostics(@NotNull String sdkVersion) {
@@ -798,6 +821,10 @@ public final class DartAnalysisServerService implements Disposable {
 
   public static boolean isDartSdkVersionSufficientForLspHighlighting(@NotNull String sdkVersion) {
     return DartSdkUpdateChecker.compareDartSdkVersions(sdkVersion, MIN_LSP_HIGHLIGHTING_SDK_VERSION) >= 0;
+  }
+
+  public static boolean isDartSdkVersionSufficientForLspReanalyze(@NotNull String sdkVersion) {
+    return DartSdkUpdateChecker.compareDartSdkVersions(sdkVersion, MIN_LSP_REANALYZE_SDK_VERSION) >= 0;
   }
 
   public static boolean isLspHighlightingEnabled(final @NotNull Project project) {
@@ -890,7 +917,7 @@ public final class DartAnalysisServerService implements Disposable {
             includedRelevanceTags.put(includedRelevanceTag.getTag(), includedRelevanceTag);
           }
           for (final IncludedSuggestionSet includedSet : completionInfo.myIncludedSuggestionSets) {
-            libraryRefConsumer.consumeLibraryRef(includedSet, includedKinds, includedRelevanceTags, completionInfo.myLibraryFilePathSD);
+            libraryRefConsumer.consumeLibraryRef(includedSet, includedKinds, includedRelevanceTags);
           }
 
           for (DartCompletionTimerExtension extension : DartCompletionTimerExtension.getExtensions()) {
@@ -1177,10 +1204,6 @@ public final class DartAnalysisServerService implements Disposable {
     return myServerData.getAvailableSuggestionSet(id);
   }
 
-  public @Nullable Map<String, Map<String, Set<String>>> getExistingImports(@Nullable String filePathSD) {
-    return myServerData.getExistingImports(filePathSD);
-  }
-
   public @NotNull List<DartServerData.DartError> getErrors(final @NotNull VirtualFile file) {
     return myServerData.getErrors(file);
   }
@@ -1458,12 +1481,15 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   private void clearAllErrors() {
-    synchronized (myFilePathToErrorsHash) {
-      myFilePathToErrorsHash.clear();
-    }
-
+    clearCachedErrorHashes();
     if (myInitializationOnServerStartupDone) {
       DartProblemsView.getInstance(myProject).clearAll();
+    }
+  }
+
+  public void clearCachedErrorHashes() {
+    synchronized (myFilePathToErrorsHash) {
+      myFilePathToErrorsHash.clear();
     }
   }
 
@@ -2018,83 +2044,6 @@ public final class DartAnalysisServerService implements Disposable {
     return resultRef.get();
   }
 
-  public @Nullable List<ImportedElements> analysis_getImportedElements(final @NotNull VirtualFile file,
-                                                                       final int _selectionOffset,
-                                                                       final int _selectionLength) {
-    final AnalysisServer server = myServer;
-    if (server == null) {
-      return null;
-    }
-
-    final String fileUri = getFileUri(file);
-    final Ref<List<ImportedElements>> resultRef = new Ref<>();
-    final CountDownLatch latch = new CountDownLatch(1);
-    final int selectionOffset = getOriginalOffset(file, _selectionOffset);
-    final int selectionLength = getOriginalOffset(file, _selectionOffset + _selectionLength) - selectionOffset;
-    server.analysis_getImportedElements(fileUri, selectionOffset, selectionLength, new GetImportedElementsConsumer() {
-      @Override
-      public void computedImportedElements(final List<ImportedElements> importedElements) {
-        resultRef.set(importedElements);
-        latch.countDown();
-      }
-
-      @Override
-      public void onError(final RequestError error) {
-        if (!RequestErrorCode.GET_IMPORTED_ELEMENTS_INVALID_FILE.equals(error.getCode())) {
-          logError("analysis_getImportedElements()", fileUri, error);
-        }
-
-        latch.countDown();
-      }
-    });
-
-    awaitForLatchCheckingCanceled(server, latch, IMPORTED_ELEMENTS_TIMEOUT);
-
-    if (latch.getCount() > 0) {
-      logTookTooLongMessage("analysis_getImportedElements", IMPORTED_ELEMENTS_TIMEOUT, fileUri);
-    }
-
-    return resultRef.get();
-  }
-
-  public @Nullable SourceFileEdit edit_importElements(final @NotNull VirtualFile file,
-                                                      final @NotNull List<ImportedElements> importedElements,
-                                                      final int _offset) {
-    final AnalysisServer server = myServer;
-    if (server == null) {
-      return null;
-    }
-
-    final String fileUri = getFileUri(file);
-    final Ref<SourceFileEdit> resultRef = new Ref<>();
-    final CountDownLatch latch = new CountDownLatch(1);
-    final int offset = getOriginalOffset(file, _offset);
-    server.edit_importElements(fileUri, importedElements, offset, new ImportElementsConsumer() {
-      @Override
-      public void computedImportedElements(final SourceFileEdit edit) {
-        resultRef.set(edit);
-        latch.countDown();
-      }
-
-      @Override
-      public void onError(final RequestError error) {
-        if (!RequestErrorCode.IMPORT_ELEMENTS_INVALID_FILE.equals(error.getCode())) {
-          logError("edit_importElements()", fileUri, error);
-        }
-
-        latch.countDown();
-      }
-    });
-
-    awaitForLatchCheckingCanceled(server, latch, IMPORTED_ELEMENTS_TIMEOUT);
-
-    if (latch.getCount() > 0) {
-      logTookTooLongMessage("edit_importElements", IMPORTED_ELEMENTS_TIMEOUT, fileUri);
-    }
-
-    return resultRef.get();
-  }
-
   public boolean edit_getRefactoring(String kind,
                                      VirtualFile file,
                                      int _offset,
@@ -2201,7 +2150,6 @@ public final class DartAnalysisServerService implements Disposable {
     }
 
     server.analysis_reanalyze();
-
     ApplicationManager.getApplication().invokeLater(this::clearAllErrors, ModalityState.nonModal(), myDisposedCondition);
   }
 
@@ -2231,7 +2179,9 @@ public final class DartAnalysisServerService implements Disposable {
       if (!isLspHighlightingActive(myProject)) {
         subscriptions.put(AnalysisService.HIGHLIGHTS, myVisibleFileUris);
       }
-      subscriptions.put(AnalysisService.NAVIGATION, myVisibleFileUris);
+      if (isLegacyNavigationNeeded(myProject)) {
+        subscriptions.put(AnalysisService.NAVIGATION, myVisibleFileUris);
+      }
       subscriptions.put(AnalysisService.OVERRIDES, myVisibleFileUris);
       subscriptions.put(AnalysisService.OUTLINE, myVisibleFileUris);
       subscriptions.put(AnalysisService.IMPLEMENTED, myVisibleFileUris);
@@ -2666,8 +2616,7 @@ public final class DartAnalysisServerService implements Disposable {
   public interface CompletionLibraryRefConsumer {
     void consumeLibraryRef(@NotNull IncludedSuggestionSet includedSet,
                            @NotNull Set<String> includedKinds,
-                           @NotNull Map<String, IncludedSuggestionRelevanceTag> includedRelevanceTags,
-                           @Nullable String libraryFilePathSD);
+                           @NotNull Map<String, IncludedSuggestionRelevanceTag> includedRelevanceTags);
   }
 
   private static class CompletionInfo {
@@ -2682,7 +2631,6 @@ public final class DartAnalysisServerService implements Disposable {
     private final @NotNull List<String> myIncludedElementKinds;
     private final @NotNull List<IncludedSuggestionRelevanceTag> myIncludedSuggestionRelevanceTags;
     private final boolean isLast;
-    private final @Nullable String myLibraryFilePathSD;
 
     CompletionInfo(final @NotNull String completionId,
                    int replacementOffset,
@@ -2691,8 +2639,7 @@ public final class DartAnalysisServerService implements Disposable {
                    final @NotNull List<IncludedSuggestionSet> includedSuggestionSets,
                    final @NotNull List<String> includedElementKinds,
                    final @NotNull List<IncludedSuggestionRelevanceTag> includedSuggestionRelevanceTags,
-                   boolean isLast,
-                   @Nullable String libraryFilePathSD) {
+                   boolean isLast) {
       this.myCompletionId = completionId;
       this.myOriginalReplacementOffset = replacementOffset;
       this.myReplacementLength = replacementLength;
@@ -2701,7 +2648,6 @@ public final class DartAnalysisServerService implements Disposable {
       this.myIncludedElementKinds = includedElementKinds;
       this.myIncludedSuggestionRelevanceTags = includedSuggestionRelevanceTags;
       this.isLast = isLast;
-      this.myLibraryFilePathSD = libraryFilePathSD;
     }
   }
 
@@ -2886,11 +2832,20 @@ public final class DartAnalysisServerService implements Disposable {
 
   @VisibleForTesting
   public void setServer(@Nullable RemoteAnalysisServerImpl server) {
-    myServer = server;
-    if (server == null) {
-      mySemanticTokensLegend = null;
-      mySemanticTokensLegendFuture.set(new CompletableFuture<>());
-      setSemanticTokensAdvertised(false);
+    synchronized (myLock) {
+      if (myServer != null) {
+        myServer.removeAnalysisServerListener(myAnalysisServerListener);
+      }
+      myServer = server;
+      if (server != null) {
+        server.addAnalysisServerListener(myAnalysisServerListener);
+      }
+      else {
+        mySemanticTokensLegend = null;
+        mySemanticTokensLegendFuture.set(new CompletableFuture<>());
+        setSemanticTokensAdvertised(false);
+        myServerData.clearData();
+      }
     }
   }
 

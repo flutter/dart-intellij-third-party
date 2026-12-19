@@ -54,6 +54,9 @@ import com.intellij.platform.dartlsp.api.customization.LspFormattingSupport
 import com.intellij.platform.dartlsp.api.customization.LspGoToDefinitionCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspGoToDefinitionDisabled
 import com.intellij.platform.dartlsp.api.customization.LspGoToDefinitionSupport
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationCustomizer
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationDisabled
+import com.intellij.platform.dartlsp.api.customization.LspGoToImplementationSupport
 import com.intellij.platform.dartlsp.api.customization.LspGoToTypeDefinitionSupport
 import com.intellij.platform.dartlsp.api.customization.LspHoverSupport
 import com.intellij.platform.dartlsp.api.customization.LspInlayHintCustomizer
@@ -62,7 +65,9 @@ import com.intellij.platform.dartlsp.api.customization.LspIntentionAction
 import com.intellij.platform.dartlsp.api.customization.LspOptimizeImportsCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspOptimizeImportsDisabled
 import com.intellij.platform.dartlsp.api.customization.LspOptimizeImportsSupport
+import com.intellij.platform.dartlsp.api.customization.LspRenameCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspRenameDisabled
+import com.intellij.platform.dartlsp.api.customization.LspRenameSupport
 import com.intellij.platform.dartlsp.api.customization.LspSelectionRangeDisabled
 import com.intellij.platform.dartlsp.api.customization.LspSemanticTokensCustomizer
 import com.intellij.platform.dartlsp.api.customization.LspSemanticTokensDisabled
@@ -85,17 +90,13 @@ import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.ConfigurationItem
-import org.eclipse.lsp4j.FileOperationsWorkspaceCapabilities
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.PublishDiagnosticsCapabilities
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.SemanticTokenModifiers
 import org.eclipse.lsp4j.SemanticTokenTypes
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
-import org.eclipse.lsp4j.WorkspaceClientCapabilities
 import javax.swing.Icon
-
-private const val DART_CONFIGURATION_SECTION = "dart"
 
 /**
  * Configuration descriptor that defines how the JetBrains LSP client communicates with the Dart Bridge server.
@@ -126,10 +127,6 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
 
     override val clientCapabilities: ClientCapabilities
         get() = super.clientCapabilities.apply {
-            val ws = workspace ?: WorkspaceClientCapabilities().also { workspace = it }
-            ws.fileOperations = FileOperationsWorkspaceCapabilities().apply {
-                willRename = true
-            }
             val td = textDocument ?: TextDocumentClientCapabilities().also { textDocument = it }
             val pd = td.publishDiagnostics ?: PublishDiagnosticsCapabilities().also { td.publishDiagnostics = it }
             pd.relatedInformation = true
@@ -140,10 +137,10 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
     override fun createInitializationOptions(): Any = mapOf("closingLabels" to true)
 
     override fun getWorkspaceConfiguration(item: ConfigurationItem): Any? {
-        if (item.section == DART_CONFIGURATION_SECTION) {
-            return DartLspInlayHintsConfiguration.buildDartSection().also { dartSection ->
-                DartLspConfigurationSync.getInstance(project).configurationSentToServer(dartSection)
-            }
+        if (item.section == DartLspWorkspaceConfiguration.SECTION) {
+            val section = DartLspWorkspaceConfiguration.buildDartSection(project)
+            DartLspConfigurationSync.getInstance(project).configurationSentToServer(section)
+            return section
         }
         return super.getWorkspaceConfiguration(item)
     }
@@ -197,6 +194,12 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
                 LspGoToDefinitionDisabled
             }
         override val goToTypeDefinitionCustomizer = LspGoToTypeDefinitionSupport()
+        override val goToImplementationCustomizer: LspGoToImplementationCustomizer
+            get() = if (DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
+                LspGoToImplementationSupport()
+            } else {
+                LspGoToImplementationDisabled
+            }
         override val completionCustomizer: LspCompletionCustomizer
             get() = if (DartAnalysisServerService.isLspCompletionEnabled(project)) {
                 DartLspCompletionSupport
@@ -277,8 +280,19 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
 
         override val selectionRangeCustomizer = LspSelectionRangeDisabled
         override val codeLensCustomizer = LspCodeLensDisabled
-        override val renameCustomizer = LspRenameDisabled
+        override val renameCustomizer: LspRenameCustomizer
+            get() = if (DartAnalysisServerService.isLspRenameEnabled(project)) {
+                DartLspRenameSupport
+            } else {
+                LspRenameDisabled
+            }
     }
+}
+
+private object DartLspRenameSupport : LspRenameSupport() {
+    // The default serves only files without PSI. Dart files are renamed by the server at the caret, so the rename doesn't
+    // depend on resolving PSI. Not for pubspec.yaml and analysis_options.yaml: the server has them open but doesn't rename in them.
+    override fun shouldRunRename(psiFile: PsiFile): Boolean = psiFile.fileType == DartFileType.INSTANCE
 }
 
 private object DartLspFormattingSupport : LspFormattingSupport() {

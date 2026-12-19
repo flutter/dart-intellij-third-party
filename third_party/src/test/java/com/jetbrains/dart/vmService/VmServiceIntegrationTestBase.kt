@@ -15,9 +15,12 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.io.BaseOutputReader
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.VmService
+import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.VmServiceListener
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.consumer.GetIsolateConsumer
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.consumer.SuccessConsumer
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.consumer.VMConsumer
+import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.Event
+import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.EventKind
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.Isolate
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.RPCError
 import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.Sentinel
@@ -32,8 +35,8 @@ import java.util.regex.Pattern
 
 abstract class VmServiceIntegrationTestBase : BasePlatformTestCase() {
 
-  private companion object {
-    const val CONNECT_TIMEOUT_SECONDS = 5
+  protected companion object {
+    private const val CONNECT_TIMEOUT_SECONDS = 5
     const val RESPONSE_TIMEOUT_SECONDS = 5
   }
 
@@ -123,6 +126,40 @@ abstract class VmServiceIntegrationTestBase : BasePlatformTestCase() {
     waitForLatch("streamListen(Debug) should respond", latch, RESPONSE_TIMEOUT_SECONDS)
     val error = failure.get()
     if (error != null) fail(error)
+  }
+
+  protected fun awaitPauseExit(service: VmService, isolateId: String): Isolate {
+    val pauseExit = CountDownLatch(1)
+    val connectionFailure = AtomicReference<String>()
+    val listener = object : VmServiceListener {
+      override fun connectionOpened() = Unit
+
+      override fun received(streamId: String, event: Event) {
+        if (streamId == VmService.DEBUG_STREAM_ID &&
+            event.isolate?.id == isolateId &&
+            event.kind == EventKind.PauseExit) {
+          pauseExit.countDown()
+        }
+      }
+
+      override fun connectionClosed() {
+        connectionFailure.set("VM service connection closed before the workload paused at exit")
+        pauseExit.countDown()
+      }
+    }
+
+    service.addVmServiceListener(listener)
+    try {
+      awaitDebugStreamSubscription(service)
+      val isolate = awaitIsolate(service, isolateId)
+      if (isolate.pauseEvent.kind == EventKind.PauseExit) return isolate
+
+      waitForLatch("The workload should pause at exit", pauseExit, RESPONSE_TIMEOUT_SECONDS)
+      connectionFailure.get()?.let { fail(it) }
+      return awaitIsolate(service, isolateId)
+    } finally {
+      service.removeVmServiceListener(listener)
+    }
   }
 
   protected fun waitForLatch(message: String, latch: CountDownLatch, timeoutSeconds: Int) {

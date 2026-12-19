@@ -14,6 +14,7 @@ Find Usages for Dart backed by the Analysis Server, plus usage grouping rules, u
 
 ## Invariants
 - Reference search depends on a running Analysis Server.
+- With experimental LSP enabled, `DartTargetElementEvaluator` adapts resolved Dart references to the platform's LSP POM target only during Go to Implementation, reusing platform capability and customizer checks. Other actions keep their existing target lookup; direct `DefinitionsScopedSearch` queries on Dart declarations retain legacy results.
 
 ## Side Effects
 - Sends search requests to the Analysis Server; read-only otherwise.

@@ -10,6 +10,8 @@ import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.refactoring.util.CommonRefactoringUtil;
+import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.assists.AssistUtils;
 import com.jetbrains.lang.dart.assists.DartSourceEditException;
@@ -17,12 +19,67 @@ import org.dartlang.analysis.server.protocol.Position;
 import org.dartlang.analysis.server.protocol.PostfixTemplateDescriptor;
 import org.dartlang.analysis.server.protocol.SourceChange;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 
+/**
+ * A postfix template that the analysis server defines and expands.
+ * <p>
+ * An expansion reports an action event with {@link #PLACE} as its place and an id for the template (see {@link #analyticsIdFor}):
+ * never the code.
+ */
 public class DartRemotePostfixTemplate extends PostfixTemplate {
+  /** The analytics place of a postfix template expansion. */
+  @VisibleForTesting
+  public static final String PLACE = "DartPostfixTemplate";
+
+  /** What a template's name is appended to for the event's id. */
+  private static final String ID_PREFIX = "Dart.postfixTemplate.";
+
+  /** What a template that isn't a {@link ReportedTemplate} is reported as. */
+  private static final String OTHER = "other";
+
+  /**
+   * The analysis server's templates that are reported by name: the name each is reported by, and the key that the server gives
+   * it. A template that the server adds must be added here to be reported by name.
+   */
+  private enum ReportedTemplate {
+    ASSERT("assert"),
+    ELSE("else"),
+    FOR("for"),
+    FORI("fori"),
+    IF("if"),
+    ITER("iter"),
+    NN("nn"),
+    NOT("not"),
+    NOTNULL("notnull"),
+    NULL("null"),
+    PAR("par"),
+    RETURN("return"),
+    SWITCH("switch"),
+    TRY("try"),
+    TRYON("tryon"),
+    WHILE("while"),
+    /** The {@code !} template, which has no name of its own. */
+    BANG("bang", "!");
+
+    private final @NotNull String myAnalyticsName;
+    private final @NotNull String myServerKey;
+
+    /** A template whose server key is its name after a dot: {@code .if} for {@code if}. */
+    ReportedTemplate(@NotNull String name) {
+      this(name, "." + name);
+    }
+
+    ReportedTemplate(@NotNull String analyticsName, @NotNull String serverKey) {
+      myAnalyticsName = analyticsName;
+      myServerKey = serverKey;
+    }
+  }
 
   protected DartRemotePostfixTemplate(PostfixTemplateDescriptor template) {
     this(template.getName(), template.getKey(), template.getExample());
@@ -87,6 +144,10 @@ public class DartRemotePostfixTemplate extends PostfixTemplate {
         if (position != null) {
           editor.getCaretModel().moveToOffset(service.getConvertedOffset(psiFile.getVirtualFile(), position.getOffset()));
         }
+        // Where the template doesn't apply, the server answers with a change that has no edits: that isn't an expansion.
+        if (!sourceChange.getEdits().isEmpty()) {
+          reportExpanded(project);
+        }
       }
       catch (DartSourceEditException e) {
         CommonRefactoringUtil.showErrorHint(project, editor, e.getMessage(), CommonBundle.getErrorTitle(), null);
@@ -97,6 +158,33 @@ public class DartRemotePostfixTemplate extends PostfixTemplate {
   @Override
   public boolean isEditable() {
     return false;
+  }
+
+  /** Never fails the expansion: a failure to report is swallowed (a cancellation is passed on). */
+  private void reportExpanded(@NotNull Project project) {
+    try {
+      Analytics.report(AnalyticsData.forAction(analyticsIdFor(getKey()), PLACE, project));
+    }
+    catch (CancellationException e) {
+      // (A ProcessCanceledException is one too.)
+      throw e;
+    }
+    catch (Exception ignored) {
+    }
+  }
+
+  /**
+   * The id of the event for an expansion of the template with the given key ({@code .if}, say, or {@code !}).
+   * <p>
+   * The keys come from the analysis server, so only the templates in a fixed list are reported by name; any other template is
+   * reported as {@code other}.
+   */
+  @VisibleForTesting
+  public static @NotNull String analyticsIdFor(@NotNull String key) {
+    for (ReportedTemplate template : ReportedTemplate.values()) {
+      if (template.myServerKey.equals(key)) return ID_PREFIX + template.myAnalyticsName;
+    }
+    return ID_PREFIX + OTHER;
   }
 }
 

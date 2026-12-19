@@ -13,6 +13,113 @@ import junit.framework.TestCase
 
 class VmServiceDriverElementTest : TestCase() {
 
+  fun testClosureReceiverOnInstancesAndReferences() {
+    val closure = JsonObject().apply {
+      addProperty("kind", "Closure")
+    }
+    assertNull(Instance(closure).closureReceiver)
+    assertNull(InstanceRef(closure).closureReceiver)
+
+    closure.add("closureReceiver", JsonObject().apply {
+      addProperty("type", "@Instance")
+      addProperty("id", "objects/receiver")
+      addProperty("kind", "PlainInstance")
+    })
+    assertEquals("objects/receiver", Instance(closure).closureReceiver?.id)
+    assertEquals("objects/receiver", InstanceRef(closure).closureReceiver?.id)
+  }
+
+  fun testFunctionOnCodeAndCodeReferences() {
+    val code = JsonObject()
+    assertNull(Code(code).function)
+    assertNull(CodeRef(code).function)
+
+    code.add("function", JsonObject().apply {
+      addProperty("type", "@Function")
+      addProperty("id", "functions/42")
+      addProperty("name", "run")
+    })
+    assertEquals("functions/42", Code(code).function?.id)
+    assertEquals("functions/42", CodeRef(code).function?.id)
+  }
+
+  fun testDeprecatedBeingInitializedSentinelRemainsDecodable() {
+    val sentinel = Sentinel(JsonObject().apply {
+      addProperty("kind", "BeingInitialized")
+    })
+    assertEquals(SentinelKind.BeingInitialized, sentinel.kind)
+  }
+
+  fun testSourceReportRangeBranchCoverage() {
+    val range = SourceReportRange(JsonObject().apply {
+      add("branchCoverage", JsonObject().apply {
+        add("hits", JsonArray().apply { add(5) })
+        add("misses", JsonArray().apply { add(8) })
+      })
+    })
+
+    assertEquals(listOf(5), range.branchCoverage.hits)
+    assertEquals(listOf(8), range.branchCoverage.misses)
+    assertNull(range.error)
+  }
+
+  fun testSourceReportRangeCompilationError() {
+    val range = SourceReportRange(JsonObject().apply {
+      add("error", JsonObject().apply {
+        addProperty("type", "@Error")
+        addProperty("id", "objects/42")
+        addProperty("message", "Undefined name 'missing'")
+      })
+    })
+
+    assertEquals("objects/42", range.error.id)
+    assertEquals("Undefined name 'missing'", range.error.message)
+    assertNull(range.branchCoverage)
+  }
+
+  fun testFinalizerKindsOnInstancesAndReferences() {
+    for (kind in listOf(InstanceKind.Finalizer, InstanceKind.NativeFinalizer, InstanceKind.FinalizerEntry)) {
+      val json = JsonObject().apply { addProperty("kind", kind.name) }
+      assertEquals(kind, Instance(json).kind)
+      assertEquals(kind, InstanceRef(json).kind)
+    }
+  }
+
+  fun testFinalizerReferences() {
+    val finalizer = instanceWithReferences("Finalizer", "callback", "allEntries")
+    assertEquals("objects/callback", finalizer.callback?.id)
+    assertEquals("objects/allEntries", finalizer.allEntries?.id)
+
+    val native = instanceWithReferences("NativeFinalizer", "callbackAddress")
+    assertEquals("objects/callbackAddress", native.callbackAddress?.id)
+
+    val entry = instanceWithReferences("FinalizerEntry", "value", "token", "detach")
+    assertEquals("objects/value", entry.value?.id)
+    assertEquals("objects/token", entry.token?.id)
+    assertEquals("objects/detach", entry.detach?.id)
+  }
+
+  fun testFinalizerReferencesAreOptional() {
+    val instance = instanceWithReferences("PlainInstance")
+    assertNull(instance.callback)
+    assertNull(instance.callbackAddress)
+    assertNull(instance.allEntries)
+    assertNull(instance.value)
+    assertNull(instance.token)
+    assertNull(instance.detach)
+  }
+
+  private fun instanceWithReferences(kind: String, vararg fields: String): Instance {
+    val json = JsonObject().apply { addProperty("kind", kind) }
+    for (field in fields) {
+      json.add(field, JsonObject().apply {
+        addProperty("type", "@Instance")
+        addProperty("id", "objects/$field")
+      })
+    }
+    return Instance(json)
+  }
+
   fun testFunctionGetterAndSetterFlags() {
     val getterJson = JsonObject().apply {
       addProperty("isGetter", true)

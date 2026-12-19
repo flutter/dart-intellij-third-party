@@ -12,9 +12,7 @@ import java.util.ArrayList;
 import com.intellij.icons.AllIcons;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
-import com.intellij.util.TimeoutUtil;
 import com.jetbrains.lang.dart.util.DartTestUtils;
-import org.jetbrains.annotations.NotNull;
 
 import javax.swing.*;
 import java.util.List;
@@ -41,22 +39,10 @@ public class DartServerImplementationsMarkerProviderTest extends CodeInsightFixt
     Analytics.withReportObserver(events::add, () -> {
       myFixture.doHighlighting(); // make sure server is warmed up
 
-      if (!someGutterHasIcon(myFixture.findGuttersAtCaret(), expectedIcon)) {
-        TimeoutUtil.sleep(200); // wait a bit for info about line markers 'up' to arrive
-      }
-
-      DartServerOverrideMarkerProviderTest.checkGutter(myFixture.findGuttersAtCaret(), expectedText, expectedIcon);
+      final List<GutterMark> gutters = DartServerOverrideMarkerProviderTest.waitForGutterAtCaret(myFixture, expectedText, expectedIcon);
+      DartServerOverrideMarkerProviderTest.checkGutter(gutters, expectedText, expectedIcon);
     });
     assertTrue("Marker construction must not report", events.isEmpty());
-  }
-
-  private static boolean someGutterHasIcon(@NotNull final List<GutterMark> gutters, @NotNull final Icon icon) {
-    for (GutterMark gutter : gutters) {
-      if (icon.equals(gutter.getIcon())) {
-        return true;
-      }
-    }
-    return false;
   }
 
   public void testClickAfterTargetsDisappear() throws Exception {

@@ -11,6 +11,9 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants
+import com.jetbrains.lang.dart.analytics.AnalyticsData
+import com.jetbrains.lang.dart.analytics.ProjectWizardData
 import com.jetbrains.lang.dart.sdk.DartSdk
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
 import com.jetbrains.lang.dart.util.DartTestUtils
@@ -20,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** [DartSettingsAnalyticsService] reports the settings event once per session, as soon as Dart support is usable. */
 class DartSettingsAnalyticsServiceTest : BasePlatformTestCase() {
   private val reports = CopyOnWriteArrayList<SettingsReportInfo>()
+  private val events = CopyOnWriteArrayList<AnalyticsData>()
   private lateinit var service: DartSettingsAnalyticsService
 
   override fun setUp() {
@@ -101,6 +105,73 @@ class DartSettingsAnalyticsServiceTest : BasePlatformTestCase() {
 
     assertNull(service.reportIfNeeded())
   }
+
+  fun testAnEventWaitsUntilDartSupportIsUsable() {
+    service.reportEventForTests = { events.add(it) }
+    val event = someEvent()
+
+    join(service.reportWhenUsable(event))
+    assertEmpty(events)
+
+    // Fires DartWorkspaceModelChangeListener, which reports the waiting event.
+    DartTestUtils.configureDartSdk(module, testRootDisposable, false)
+    PlatformTestUtil.waitWithEventsDispatching("The event wasn't reported", { events.isNotEmpty() }, 10)
+    join(service.reportIfNeeded())
+
+    assertSame(event, events.single())
+  }
+
+  fun testAnEventIsReportedAtOnceWhenDartSupportIsUsable() {
+    DartTestUtils.configureDartSdk(module, testRootDisposable, false)
+    service.reportEventForTests = { events.add(it) }
+    val event = someEvent()
+
+    join(service.reportWhenUsable(event))
+    join(service.reportIfNeeded())
+
+    assertSame(event, events.single())
+  }
+
+  fun testEventsNeitherUseUpNorRepeatTheSettingsReport() {
+    DartTestUtils.configureDartSdk(module, testRootDisposable, false)
+    service.reportForTests = { reports.add(it) }
+    service.reportEventForTests = { events.add(it) }
+
+    join(service.reportWhenUsable(someEvent()))
+    join(service.reportWhenUsable(someEvent()))
+
+    assertSize(1, reports)
+    assertSize(2, events)
+  }
+
+  fun testAnEventIsNotKeptInTestsWithoutAHook() {
+    assertNull(service.reportWhenUsable(someEvent()))
+
+    service.reportEventForTests = { events.add(it) }
+    DartTestUtils.configureDartSdk(module, testRootDisposable, false)
+    join(service.reportIfNeeded())
+
+    assertEmpty(events)
+  }
+
+  fun testEventsAreDroppedWhenAnalyticsAreNotEnabled() {
+    DartTestUtils.configureDartSdk(module, testRootDisposable, false)
+    service.reportForTests = { reports.add(it) }
+    service.reportEventForTests = { events.add(it) }
+    // Off, or the analytics configuration didn't resolve in time.
+    service.analyticsEnabledForTests = false
+
+    join(service.reportWhenUsable(someEvent()))
+    // Not kept for a later call either.
+    service.analyticsEnabledForTests = true
+    join(service.reportIfNeeded())
+
+    assertEmpty(events)
+    assertEmpty(reports)
+  }
+
+  private fun someEvent(): AnalyticsData =
+    ProjectWizardData(AnalyticsConstants.DART_CREATE, "console", AnalyticsConstants.OUTCOME_SUCCESS, project)
 
   /** Waits for the report jobs, dispatching EDT events (blocking the EDT could deadlock with their read actions). */
   private fun join(vararg jobs: Job?) {

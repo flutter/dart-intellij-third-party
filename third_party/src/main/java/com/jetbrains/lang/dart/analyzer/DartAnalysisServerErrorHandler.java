@@ -10,14 +10,17 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
 import com.jetbrains.lang.dart.logging.PluginLogger;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import java.io.File;
 import java.io.IOException;
@@ -32,6 +35,10 @@ public class DartAnalysisServerErrorHandler {
   private static final Logger LOG = PluginLogger.INSTANCE.createLogger(DartAnalysisServerErrorHandler.class);
 
   private static final int MAX_REPORTS_PER_SESSION = 100;
+
+  /** The analytics place and id of a click on the "View Details" action of the notification about an analysis server error. */
+  static final String PLACE = "DartAnalysisIssueNotification";
+  static final String VIEW_DETAILS_ID = "Dart.analysisIssue.viewDetails";
 
   // NOTIFICATION_GROUP is used to add an error to Event Log tool window.
   private static final NotificationGroup NOTIFICATION_GROUP =
@@ -60,12 +67,7 @@ public class DartAnalysisServerErrorHandler {
     String notificationContent = DartBundle.message("notification.content.dart.analysis.issue", messageOneLine);
 
     // This writes to Event Log tool window but doesn't show a balloon.
-    NOTIFICATION_GROUP
-      .createNotification(
-              DartBundle.message("notification.title.dart.analysis.issue"),
-              notificationContent,
-              isFatal ? NotificationType.ERROR : NotificationType.WARNING)
-      .addAction(NotificationAction.createSimple(DartBundle.message("notification.view.details.action.text"), () -> {
+    createIssueNotification(myProject, notificationContent, isFatal, () -> {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
           String content = calculateIssueText(messageOneLine, sdkVersion, message, stackTrace, debugLog);
           try {
@@ -84,8 +86,30 @@ public class DartAnalysisServerErrorHandler {
             LOG.warn("Error creating issue file", ioe);
           }
         });
-      }))
+      })
       .notify(myProject);
+  }
+
+  /**
+   * The notification about an analysis server error. A click on its "View Details" action reports an action event with this
+   * notification as its place: never the error's text.
+   *
+   * @param viewDetails writes the error's details to a file, and opens it.
+   */
+  @VisibleForTesting
+  static @NotNull Notification createIssueNotification(@NotNull Project project,
+                                                       @NotNull @NlsContexts.NotificationContent String content,
+                                                       boolean isFatal,
+                                                       @NotNull Runnable viewDetails) {
+    return NOTIFICATION_GROUP
+      .createNotification(
+        DartBundle.message("notification.title.dart.analysis.issue"),
+        content,
+        isFatal ? NotificationType.ERROR : NotificationType.WARNING)
+      .addAction(NotificationAction.createSimple(DartBundle.message("notification.view.details.action.text"), () -> {
+        DartSettingsAnalyticsService.reportClickWhenUsable(project, VIEW_DETAILS_ID, PLACE);
+        viewDetails.run();
+      }));
   }
 
   private static String calculateIssueText(@NotNull String messageOneLine,

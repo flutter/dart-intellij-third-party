@@ -4,6 +4,8 @@ package com.jetbrains.dart.analysisServer;
 
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
 import com.intellij.util.containers.ContainerUtil;
@@ -50,6 +52,7 @@ public class DartLegacyAssistFixAnalyticsTest extends CodeInsightFixtureTestCase
 
   public void testAssistAvailabilityCheckIsNotReported() {
     myFixture.configureByText("foo.dart", ASSIST_SOURCE);
+    waitForAssists();
 
     // Call DartQuickAssistSet directly (it backs DartQuickAssistIntention.isAvailable) so the request
     // runs on this thread: the platform computes available intentions off-thread, where the
@@ -92,6 +95,26 @@ public class DartLegacyAssistFixAnalyticsTest extends CodeInsightFixtureTestCase
     assertEquals("fix", event.getData().get(AnalyticsConstants.TYPE.getName()));
     assertNotNull(event.getId());
     assertFalse(event.getData().containsKey(AnalyticsConstants.DURATION_MS.getName()));
+  }
+
+  /**
+   * Waits until the analysis server answers an assists request for the current selection within
+   * the short EDT timeout of {@link DartAnalysisServerService#edit_getAssists}. The first request
+   * after opening a file can exceed that timeout on a busy machine, and {@link DartQuickAssistSet}
+   * caches the resulting empty list, so the measured call would see no assists.
+   * <p>
+   * Polls the service directly to bypass that cache; this runs outside {@link #record}.
+   */
+  private void waitForAssists() {
+    final DartAnalysisServerService service = DartAnalysisServerService.getInstance(getProject());
+    final VirtualFile file = getFile().getVirtualFile();
+    service.updateFilesContent();
+    final int offset = getEditor().getSelectionModel().getSelectionStart();
+    final int length = getEditor().getSelectionModel().getSelectionEnd() - offset;
+    PlatformTestUtil.waitWithEventsDispatching(
+      "Analysis server did not return '" + ASSIST_TEXT + "'",
+      () -> ContainerUtil.exists(service.edit_getAssists(file, offset, length), change -> ASSIST_TEXT.equals(change.getMessage())),
+      10);
   }
 
   private static @NotNull List<AnalyticsData> record(@NotNull Runnable action) {

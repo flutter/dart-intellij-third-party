@@ -46,7 +46,6 @@ public final class DartServerData {
   private final Map<DartFileInfo, Outline> myOutlineData = Collections.synchronizedMap(new HashMap<>());
 
   private final Map<Integer, AvailableSuggestionSet> myAvailableSuggestionSetMap = Collections.synchronizedMap(new HashMap<>());
-  private final Map<String, Map<String, Map<String, Set<String>>>> myExistingImports = Collections.synchronizedMap(new HashMap<>());
 
   private final Set<DartLocalFileInfo> myLocalFilesWithUnsentChanges = ConcurrentHashMap.newKeySet();
 
@@ -159,15 +158,6 @@ public final class DartServerData {
     for (AvailableSuggestionSet suggestionSet : changed) {
       myAvailableSuggestionSetMap.put(suggestionSet.getId(), suggestionSet);
     }
-  }
-
-  void computedExistingImports(@NotNull String filePathSD, @NotNull Map<String, Map<String, Set<String>>> existingImports) {
-    if (existingImports.isEmpty()) {
-      myExistingImports.remove(filePathSD);
-      return;
-    }
-
-    myExistingImports.put(filePathSD, existingImports);
   }
 
   private static @NotNull DartNavigationRegion createDartNavigationRegion(final @NotNull DartAnalysisServerService service,
@@ -374,23 +364,18 @@ public final class DartServerData {
     Project project = myService.getProject();
     DartLocalFileInfo fileInfo = (DartLocalFileInfo) DartFileInfoKt.getDartFileInfo(project, file);
 
-    // Highlights and closing labels arrive over LSP instead of as legacy notifications once the SDK
-    // supports it (no HIGHLIGHTS subscription; the server skips analysis.closingLabels when the
-    // client advertises experimental.closingLabels), so legacy data for them never shows up.
+    // Highlights, navigation, and closing labels arrive over LSP instead of as legacy notifications
+    // once the SDK supports them (no HIGHLIGHTS/NAVIGATION subscription; the server skips
+    // analysis.closingLabels when the client advertises experimental.closingLabels), so legacy data
+    // for them never shows up.
     return isErrorInfoUpToDate(fileInfo) &&
            (DartAnalysisServerService.isLspHighlightingActive(project) || myHighlightData.get(fileInfo) != null) &&
-           myNavigationData.get(fileInfo) != null &&
+           (!DartAnalysisServerService.isLegacyNavigationNeeded(project) || myNavigationData.get(fileInfo) != null) &&
            myOverrideData.get(fileInfo) != null &&
            myImplementedClassData.get(fileInfo) != null &&
            myImplementedMemberData.get(fileInfo) != null &&
            myOutlineData.get(fileInfo) != null &&
            (DartAnalysisServerService.isLspClosingLabelsEnabled(project) || myClosingLabelData.get(fileInfo) != null);
-  }
-
-  @Nullable
-  Map<String, Map<String, Set<String>>> getExistingImports(@Nullable String filePathSD) {
-    if (filePathSD == null) return null;
-    return myExistingImports.get(filePathSD);
   }
 
   private void forceFileAnnotation(final @Nullable VirtualFile file, final boolean clearCache) {

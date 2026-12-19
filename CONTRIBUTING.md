@@ -41,6 +41,12 @@ To ensure our maintainers can provide timely and high-quality feedback, public F
 * **Draft PRs are exempt:** Work-in-progress draft PRs do not count toward your limit.
 * **Focus on Quality:** Once you reach the limit, please focus on merging or closing your existing PRs before opening new ones.
 
+### Code review
+
+* **One maintainer approval is enough to merge.** If you want a second opinion, request another reviewer explicitly.
+* **Reviewers are assigned automatically:** one per PR, usually within half an hour of a PR being opened or marked ready for review. You don't need to request anyone, but if you do, your choice is respected. See [`.github/scripts/README.md`](.github/scripts/README.md) for how reviewers are chosen.
+* **Working on the LSP migration?** Put `[lsp]` in the title so the PR goes to an LSP reviewer. Maintainers can also add the `lsp` label.
+
 ## Getting started
 
 1. Install the Dart SDK from [Dart SDK download](https://dart.dev/get-dart) or the Flutter SDK from [Flutter SDK download](https://flutter.dev/docs/get-started/install) (which includes the Dart SDK).
