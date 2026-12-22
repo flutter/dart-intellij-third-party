@@ -611,9 +611,13 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
     // It is available by Dart 3.4.0; no recent-SDK gate is needed.
     override fun implementation(params: ImplementationParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> {
         val type = object : TypeToken<List<Location>>() {}.type
-        return forwardRequest<List<Location>>("textDocument/implementation", params, type).thenApply { locations ->
+        val request = forwardRequest<List<Location>>("textDocument/implementation", params, type)
+        val result: CompletableFuture<Either<List<Location>, List<LocationLink>>> = request.thenApply { locations ->
             Either.forLeft(locations ?: emptyList())
         }
+        // Canceling a derived future does not cancel the original one, and a pending search is sent again.
+        result.whenComplete { _, _ -> if (result.isCancelled) request.cancel(true) }
+        return result
     }
 
     override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {

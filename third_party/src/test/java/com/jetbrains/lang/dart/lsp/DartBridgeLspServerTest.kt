@@ -2385,23 +2385,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testSearchRequestsAreSentAgainWhenServerDropsItsContexts() {
-        val document = TextDocumentIdentifier("file:///source.dart")
-        val range = Range(Position(0, 6), Position(0, 10))
-        val searches = mapOf<String, () -> CompletableFuture<*>>(
-            "textDocument/implementation" to { bridgeServer.implementation(ImplementationParams(document, Position(0, 6))) },
-            "textDocument/references" to {
-                bridgeServer.references(ReferenceParams(document, Position(0, 6), ReferenceContext(true)))
-            },
-            "typeHierarchy/subtypes" to {
-                bridgeServer.typeHierarchySubtypes(
-                    TypeHierarchySubtypesParams(TypeHierarchyItem("Base", SymbolKind.Class, document.uri, range, range)))
-            },
-            "callHierarchy/incomingCalls" to {
-                bridgeServer.callHierarchyIncomingCalls(
-                    CallHierarchyIncomingCallsParams(CallHierarchyItem("work", SymbolKind.Method, document.uri, range, range)))
-            },
-        )
-        for ((method, search) in searches) {
+        for ((method, search) in searchRequests()) {
             capturedRequests.clear()
             val future = search()
             // The server can drop its contexts several times in a row, e.g. while it opens a project.
@@ -2450,15 +2434,36 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
     }
 
     fun testCanceledSearchIsNotSentAgainWhenServerDropsItsContexts() {
-        val future = bridgeServer.references(
-            ReferenceParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 6), ReferenceContext(true)))
-        simulateServerDroppingItsContexts()
-        assertEquals(2, capturedRequests.size)
+        for ((method, search) in searchRequests()) {
+            capturedRequests.clear()
+            val future = search()
+            simulateServerDroppingItsContexts()
+            assertEquals(method, 2, capturedRequests.size)
 
-        future.cancel(true)
-        simulateServerDroppingItsContexts()
+            future.cancel(true)
+            simulateServerDroppingItsContexts()
 
-        assertEquals(2, capturedRequests.size)
+            assertEquals(method, 2, capturedRequests.size)
+        }
+    }
+
+    private fun searchRequests(): Map<String, () -> CompletableFuture<*>> {
+        val document = TextDocumentIdentifier("file:///source.dart")
+        val range = Range(Position(0, 6), Position(0, 10))
+        return mapOf(
+            "textDocument/implementation" to { bridgeServer.implementation(ImplementationParams(document, Position(0, 6))) },
+            "textDocument/references" to {
+                bridgeServer.references(ReferenceParams(document, Position(0, 6), ReferenceContext(true)))
+            },
+            "typeHierarchy/subtypes" to {
+                bridgeServer.typeHierarchySubtypes(
+                    TypeHierarchySubtypesParams(TypeHierarchyItem("Base", SymbolKind.Class, document.uri, range, range)))
+            },
+            "callHierarchy/incomingCalls" to {
+                bridgeServer.callHierarchyIncomingCalls(
+                    CallHierarchyIncomingCallsParams(CallHierarchyItem("work", SymbolKind.Method, document.uri, range, range)))
+            },
+        )
     }
 
     private fun simulateServerDroppingItsContexts() {
