@@ -1,6 +1,7 @@
 // Copyright 2000-2019 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.jetbrains.dart.analysisServer;
 
+import com.google.dart.server.ResponseListener;
 import com.intellij.codeInsight.daemon.HighlightDisplayKey;
 import com.intellij.codeInsight.daemon.impl.HighlightVisitorBasedInspection;
 import com.intellij.codeInsight.intention.IntentionAction;
@@ -8,15 +9,21 @@ import com.intellij.codeInspection.GlobalInspectionTool;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.vfs.VfsUtil;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
+import com.intellij.testFramework.fixtures.impl.TempDirTestFixtureImpl;
 import com.intellij.util.containers.ContainerUtil;
+import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.util.DartTestUtils;
+import org.dartlang.analysis.server.protocol.RequestErrorCode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class DartServerQuickFixTest extends CodeInsightFixtureTestCase {
   @Override
@@ -187,5 +194,43 @@ public class DartServerQuickFixTest extends CodeInsightFixtureTestCase {
     assertNotNull(HighlightDisplayKey.find(tool.getShortName()));
     myFixture.configureByText("foo.dart", "main(){ print(<caret>); }");
     assertEmpty(myFixture.getAvailableIntentions());
+  }
+
+  /**
+   * The server rejects the request for a file that it does not analyze. That happens to every file for a short
+   * time while the server rebuilds its analysis contexts, and to a file outside the analysis roots at any time.
+   */
+  public void testNoErrorIsLoggedForFileThatIsNotAnalyzed() throws Exception {
+    myFixture.configureByText("foo.dart", "var a;");
+    myFixture.doHighlighting();
+
+    final DartAnalysisServerService service = DartAnalysisServerService.getInstance(getProject());
+    final List<String> responses = new CopyOnWriteArrayList<>();
+    final ResponseListener responseListener = responses::add;
+    final List<String> loggedErrors = new CopyOnWriteArrayList<>();
+    final TempDirTestFixtureImpl outsideOfProject = new TempDirTestFixtureImpl();
+    outsideOfProject.setUp();
+    service.addResponseListener(responseListener);
+    try {
+      final VirtualFile file = outsideOfProject.createFile("outside.dart", "var a;");
+      LoggedErrorProcessor.executeWith(new LoggedErrorProcessor() {
+        @Override
+        public @NotNull Set<Action> processError(@NotNull String category,
+                                                 @NotNull String message,
+                                                 String @NotNull [] details,
+                                                 @Nullable Throwable t) {
+          loggedErrors.add(message);
+          return Action.NONE;
+        }
+      }, () -> service.askForFixesAndWaitABitIfReceivedQuickly(file, 0, fixes -> {}));
+    }
+    finally {
+      service.removeResponseListener(responseListener);
+      outsideOfProject.tearDown();
+    }
+
+    assertTrue("The server must reject the request",
+               ContainerUtil.exists(responses, response -> response.contains(RequestErrorCode.GET_FIXES_INVALID_FILE)));
+    assertEmpty(loggedErrors);
   }
 }
