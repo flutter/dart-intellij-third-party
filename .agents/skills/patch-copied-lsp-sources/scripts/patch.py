@@ -1337,7 +1337,7 @@ internal class LspMoveEventDataFallback : MoveFileHandler() {
 
     # 17h. Write or patch LspWillRenameFilesHandler.kt (backported from IJPL-249183 / 752ad55221cc
     # with 10s timeout and 253-262 RefactoringEventData compatibility). It also reads the "Search for references"
-    # checkboxes of the Rename and Move dialogs, which upstream ignores.
+    # checkboxes of the Rename and Move dialogs, which upstream ignores (IJPL-265829).
     will_rename_handler_path = os.path.join(
         base_dir,
         "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/features/workspaceFileOperations/LspWillRenameFilesHandler.kt"
@@ -1578,8 +1578,9 @@ internal object LspWillRenameFilesHandler {
     }
   }
 
-  // Dart patch: the Rename and Move dialogs store their "Search for references" checkbox in RefactoringSettings before the
-  // refactoring starts. The edits from the servers are updates of such references, so the checkbox decides about them as well.
+  // Dart patch (IJPL-265829): the Rename and Move dialogs store their "Search for references" checkbox in RefactoringSettings
+  // before the refactoring starts. The edits from the servers are updates of such references, so the checkbox decides about them
+  // as well.
   private fun isSearchForReferencesOnRenameEnabled(element: PsiFileSystemItem): Boolean {
     val settings = RefactoringSettings.getInstance()
     return if (element is PsiDirectory) settings.RENAME_SEARCH_FOR_REFERENCES_FOR_DIRECTORY

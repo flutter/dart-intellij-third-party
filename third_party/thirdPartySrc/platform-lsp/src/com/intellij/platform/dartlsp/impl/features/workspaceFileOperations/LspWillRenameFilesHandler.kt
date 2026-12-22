@@ -234,8 +234,9 @@ internal object LspWillRenameFilesHandler {
     }
   }
 
-  // Dart patch: the Rename and Move dialogs store their "Search for references" checkbox in RefactoringSettings before the
-  // refactoring starts. The edits from the servers are updates of such references, so the checkbox decides about them as well.
+  // Dart patch (IJPL-265829): the Rename and Move dialogs store their "Search for references" checkbox in RefactoringSettings
+  // before the refactoring starts. The edits from the servers are updates of such references, so the checkbox decides about them
+  // as well.
   private fun isSearchForReferencesOnRenameEnabled(element: PsiFileSystemItem): Boolean {
     val settings = RefactoringSettings.getInstance()
     return if (element is PsiDirectory) settings.RENAME_SEARCH_FOR_REFERENCES_FOR_DIRECTORY
