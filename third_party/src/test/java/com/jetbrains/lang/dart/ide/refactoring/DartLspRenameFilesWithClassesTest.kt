@@ -178,6 +178,17 @@ class DartLspRenameFilesWithClassesTest : DartCodeInsightFixtureTestCase() {
         assertEquals("// other\n", text(existingFile))
     }
 
+    fun testFileIsRenamedWhenNoImportNeedsAnUpdate() {
+        // The server's answer in this case. It answers null only if it can't compute the edits.
+        willRenameAnswer = { result(workspaceEdit()) }
+
+        renameClass(widgetFile, 6)
+
+        assertEquals("my_button.dart", widgetFile.name)
+        assertEquals("class MyButton {}\n", text(widgetFile))
+        assertEquals("import 'my_widget.dart' show MyButton;\n", text(mainFile))
+    }
+
     fun testFileKeepsItsNameWithoutImportUpdates() {
         willRenameAnswer = { result(null) }
 

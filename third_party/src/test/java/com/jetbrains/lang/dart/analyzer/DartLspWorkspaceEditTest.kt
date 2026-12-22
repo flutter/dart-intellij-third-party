@@ -78,6 +78,14 @@ class DartLspWorkspaceEditTest : DartCodeInsightFixtureTestCase() {
         assertNull("workspace capability should NOT be present for SDK < 3.8 when configuration is not enabled", caps37.getAsJsonObject("workspace"))
     }
 
+    fun testBuildLspCapabilitiesWithFileRenames() {
+        fun resourceOperations(sdkVersion: String) = DartAnalysisServerService.buildLspCapabilities(sdkVersion)
+            .getAsJsonObject("workspace").getAsJsonObject("workspaceEdit").getAsJsonArray("resourceOperations")
+
+        assertEquals(listOf("rename"), resourceOperations("3.14.0-252.0.dev").map { it.asString })
+        assertNull(resourceOperations("3.14.0-251.0.dev"))
+    }
+
     fun testRemoteAnalysisServerParsesDocumentChanges() {
         var capturedParams: DartLspApplyWorkspaceEditParams? = null
         val server = object : TestRemoteAnalysisServer(createStubSocket()) {

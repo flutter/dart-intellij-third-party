@@ -66,6 +66,12 @@ preview). File and directory renames and moves use the platform LSP
   `DartServerRenameHandler` is off, and `DartRefactoringSupportProvider` turns
   off the platform's variable in-place rename. Otherwise IntelliJ asks the user
   which rename to run.
+- `LspRenameHandler` also renames `my_widget.dart` when the user renames
+  `class MyWidget`, if the server asks for it. *Rename files with classes* on
+  the Dart settings page (`DartRenameFilesWithClasses`) decides that. The class,
+  the imports and the file name change in one undo step. The imports are always
+  updated here, because the code would not compile without that. If the server
+  has no import updates or the new file name is taken, only the class is renamed.
 - `DartLspRenamePsiElementProcessor.findReferences` filters out
   `DartFileReference` (preserving non-Dart references) so `DartFileReference`
   does not duplicate or corrupt edits applied by `LspWillRenameFilesHandler`.
@@ -83,6 +89,7 @@ preview). File and directory renames and moves use the platform LSP
 - `com.jetbrains.lang.dart.ide.refactoring.DartLspWillRenameFilesTest`
 - `com.jetbrains.lang.dart.ide.refactoring.DartLspRenamePsiElementProcessorTest`
 - `com.jetbrains.lang.dart.ide.refactoring.DartLspRenameHandlersTest`
+- `com.jetbrains.lang.dart.ide.refactoring.DartLspRenameFilesWithClassesTest`
 - `com.jetbrains.lang.dart.ide.refactoring.DartLspRefactoringHelperTest`
 - `DartServerRenameTest`, `DartExtract*RefactoringTest`,
   `DartInline*RefactoringTest`, `DartRefactoringAnalyticsTest` (in
