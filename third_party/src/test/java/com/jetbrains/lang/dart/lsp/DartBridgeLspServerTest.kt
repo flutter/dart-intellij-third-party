@@ -2384,6 +2384,91 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertEquals(0, legacyHierarchyRequests)
     }
 
+    fun testSearchRequestsAreSentAgainWhenServerDropsItsContexts() {
+        val document = TextDocumentIdentifier("file:///source.dart")
+        val range = Range(Position(0, 6), Position(0, 10))
+        val searches = mapOf<String, () -> CompletableFuture<*>>(
+            "textDocument/implementation" to { bridgeServer.implementation(ImplementationParams(document, Position(0, 6))) },
+            "textDocument/references" to {
+                bridgeServer.references(ReferenceParams(document, Position(0, 6), ReferenceContext(true)))
+            },
+            "typeHierarchy/subtypes" to {
+                bridgeServer.typeHierarchySubtypes(
+                    TypeHierarchySubtypesParams(TypeHierarchyItem("Base", SymbolKind.Class, document.uri, range, range)))
+            },
+            "callHierarchy/incomingCalls" to {
+                bridgeServer.callHierarchyIncomingCalls(
+                    CallHierarchyIncomingCallsParams(CallHierarchyItem("work", SymbolKind.Method, document.uri, range, range)))
+            },
+        )
+        for ((method, search) in searches) {
+            capturedRequests.clear()
+            val future = search()
+            // The server can drop its contexts several times in a row, e.g. while it opens a project.
+            repeat(2) { simulateServerDroppingItsContexts() }
+
+            val messages = capturedRequests.map { it.getAsJsonObject("params").getAsJsonObject("lspMessage") }
+            assertEquals(method, listOf(method, method, method), messages.map { it.get("method").asString })
+            assertEquals(method, 1, messages.map { it.get("params") }.distinct().size)
+            assertEquals(method, 3, messages.map { it.get("id").asString }.distinct().size)
+            assertEquals(method, messages.map { it.get("id") }, capturedRequests.map { it.get("id") })
+            assertFalse(method, future.isDone)
+
+            respondWithEmptyList(messages.last().get("id").asString)
+            assertTrue(method, future.isDone)
+            assertFalse(method, future.isCompletedExceptionally)
+        }
+    }
+
+    fun testAnswerFromDroppedContextsIsIgnored() {
+        val future = bridgeServer.references(
+            ReferenceParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 6), ReferenceContext(true)))
+        simulateServerDroppingItsContexts()
+        val (dropped, current) = capturedRequests.map { it.get("id").asString }
+
+        respondWithEmptyList(dropped)
+        assertFalse("A search that lost its contexts may have seen only some of the files", future.isDone)
+
+        val location = """{"uri":"file:///target.dart","range":{"start":{"line":1,"character":7},"end":{"line":1,"character":13}}}"""
+        capturedListener.onResponse("""{"id":"$current","result":{"lspResponse":{"result":[$location]}}}""")
+        assertEquals("file:///target.dart", future.get(5, TimeUnit.SECONDS).single().uri)
+    }
+
+    fun testOnlySearchRequestsAreSentAgainWhenServerDropsItsContexts() {
+        val hover = bridgeServer.hover(HoverParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 6)))
+        // Running a command twice could apply its edits twice.
+        val command = bridgeServer.executeCommand(ExecuteCommandParams("dart.edit.sortMembers", emptyList()))
+        val ids = capturedRequests.map { it.get("id").asString }
+        assertEquals(2, ids.size)
+
+        simulateServerDroppingItsContexts()
+
+        assertEquals(ids, capturedRequests.map { it.get("id").asString })
+        ids.forEach { capturedListener.onResponse("""{"id":"$it","result":{"lspResponse":{"result":null}}}""") }
+        assertNull(hover.get(5, TimeUnit.SECONDS))
+        assertNull(command.get(5, TimeUnit.SECONDS))
+    }
+
+    fun testCanceledSearchIsNotSentAgainWhenServerDropsItsContexts() {
+        val future = bridgeServer.references(
+            ReferenceParams(TextDocumentIdentifier("file:///source.dart"), Position(0, 6), ReferenceContext(true)))
+        simulateServerDroppingItsContexts()
+        assertEquals(2, capturedRequests.size)
+
+        future.cancel(true)
+        simulateServerDroppingItsContexts()
+
+        assertEquals(2, capturedRequests.size)
+    }
+
+    private fun simulateServerDroppingItsContexts() {
+        capturedListener.onResponse("""{"event":"analysis.flushResults","params":{"files":["file:///source.dart"]}}""")
+    }
+
+    private fun respondWithEmptyList(requestId: String) {
+        capturedListener.onResponse("""{"id":"$requestId","result":{"lspResponse":{"result":[]}}}""")
+    }
+
     fun testImplementationDisabledPreservesLegacyHierarchy() {
         checkImplementationRouting(false, 1)
     }

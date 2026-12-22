@@ -147,7 +147,20 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         private const val LSP_RESPONSE_KEY = "lspResponse"
         private const val JSONRPC_VERSION = "2.0"
         private const val DEFAULT_LEGEND_TIMEOUT_MS = 3_000L
-        
+        private const val FLUSH_RESULTS_EVENT = "analysis.flushResults"
+
+        /**
+         * The requests that make the server search the index of all analyzed files, see [resendSearchRequests].
+         * All of them only read, so it is safe to send them more than once. `textDocument/rename` searches too,
+         * but is left out on purpose: the server can ask the user to confirm a rename, and would ask twice.
+         */
+        private val SEARCH_METHODS = setOf(
+            "textDocument/implementation",
+            "textDocument/references",
+            "typeHierarchy/subtypes",
+            "callHierarchy/incomingCalls",
+        )
+
         // We use a JSON handler with default lsp4j configuration to serialize/deserialize lsp4j objects.
         private val JSON_HANDLER = MessageJsonHandler(mapOf())
         private val GSON: Gson = JSON_HANDLER.gson
@@ -188,8 +201,9 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
      */
     private fun setupDasMessageListener() {
         val listener = ResponseListener { rawMessage ->
-            // Intercept only those messages that contain LSP payload keys.
-            if (!rawMessage.contains(LSP_MESSAGE_KEY) && !rawMessage.contains(LSP_RESPONSE_KEY) && !rawMessage.contains(LSP_NOTIFICATION_KEY)) {
+            // Intercept only those messages that contain LSP payload keys, or that affect pending LSP requests.
+            if (!rawMessage.contains(LSP_MESSAGE_KEY) && !rawMessage.contains(LSP_RESPONSE_KEY) &&
+                !rawMessage.contains(LSP_NOTIFICATION_KEY) && !rawMessage.contains(FLUSH_RESULTS_EVENT)) {
                 return@ResponseListener
             }
 
@@ -209,8 +223,14 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
      * Depending on the payload, it either:
      * 1. Forwards server-initiated messages (e.g. publishDiagnostics, applyEdit) directly to the LSP client.
      * 2. Resolves matching pending request futures for client-initiated requests (e.g. hover, codeAction).
+     * 3. Sends pending search requests again if the server has dropped its analysis contexts.
      */
     private fun handleDasMessage(jsonObject: JsonObject) {
+        if (jsonObject.get("event")?.asString == FLUSH_RESULTS_EVENT) {
+            resendSearchRequests()
+            return
+        }
+
         val idElement = jsonObject.get("id")
         val topLevelId = if (idElement != null && idElement.isJsonPrimitive) idElement.asString else null
 
@@ -804,12 +824,8 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
     /**
      * Forwards an LSP request to the legacy DAS.
      *
-     * It wraps the LSP request in a legacy DAS `lsp.handle` request.
-     * We register a [PendingRequest] associated with the [legacyId] so that when DAS returns
-     * the response, we can match it, extract the inner LSP response payload, and complete the future.
-     *
-     * Note: We use the same [legacyId] for both the outer legacy request and the inner LSP request
-     * to simplify tracking and matching.
+     * It makes sure that the server is running and knows the current content of the files, and then
+     * sends the request with [sendToDas].
      */
     private fun <T> forwardRequest(method: String, params: Any?, responseClass: Class<T>): CompletableFuture<T> {
         return forwardRequest(method, params, responseClass as Type)
@@ -834,13 +850,28 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
             das.updateFilesContent()
         }
 
+        val paramsJson = if (params != null && params != Unit) GSON.toJsonTree(params) else null
+        sendToDas(PendingRequest(method, paramsJson, future, responseType))
+        return future
+    }
+
+    /**
+     * Sends the request to DAS, wrapped in a legacy `lsp.handle` request.
+     *
+     * We register the [PendingRequest] under the ID of the legacy request so that when DAS returns
+     * the response, we can match it, extract the inner LSP response payload, and complete the future.
+     *
+     * Note: We use the same ID for both the outer legacy request and the inner LSP request
+     * to simplify tracking and matching.
+     */
+    private fun sendToDas(pending: PendingRequest<*>) {
+        val future = pending.future
         val legacyId = das.generateUniqueId()
         if (legacyId == null) {
             future.completeExceptionally(ResponseErrorException(ResponseError(-32001, "Failed to generate request ID", null)))
-            return future
+            return
         }
-        
-        val pending = PendingRequest(future, responseType)
+
         pendingRequests[legacyId] = pending
         future.whenComplete { _, _ ->
             pendingRequests.remove(legacyId, pending)
@@ -848,15 +879,15 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         if (stopped.get()) {
             pendingRequests.remove(legacyId, pending)
             future.completeExceptionally(shuttingDownException())
-            return future
+            return
         }
 
         val lspRequest = JsonObject().apply {
             addProperty("jsonrpc", JSONRPC_VERSION)
             addProperty("id", legacyId)
-            addProperty("method", method)
-            if (params != null && params != Unit) {
-                add("params", GSON.toJsonTree(params))
+            addProperty("method", pending.method)
+            if (pending.params != null) {
+                add("params", pending.params)
             }
         }
 
@@ -871,12 +902,33 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
         try {
             das.sendRequest(legacyId, legacyRequest)
         } catch (e: Exception) {
-            logger.error("Failed to send request to DAS for method: $method", e)
+            logger.error("Failed to send request to DAS for method: ${pending.method}", e)
             pendingRequests.remove(legacyId)
             future.completeExceptionally(e)
         }
+    }
 
-        return future
+    /**
+     * Sends the pending search requests again after DAS has dropped its analysis contexts.
+     *
+     * DAS rebuilds its contexts when the analysis roots, a `pubspec.yaml`, a package configuration or the
+     * analysis options change. A search that is running in a dropped context never ends, so DAS never
+     * answers its request, and the user waits until the client gives up and shows no results. Requests
+     * that only need resolved files are not affected: DAS resolves the files again in the new contexts.
+     *
+     * DAS sends the `analysis.flushResults` notification when it has dropped the contexts, and handles the
+     * next request in the new ones. An answer to the earlier request is ignored if it still arrives: a
+     * search that is interrupted while DAS is discovering files can miss some of them.
+     */
+    private fun resendSearchRequests() {
+        // A copy, because sending adds new entries to the map.
+        val searches = pendingRequests.entries.filter { it.value.method in SEARCH_METHODS }.map { it.key to it.value }
+        for ((legacyId, pending) in searches) {
+            if (pendingRequests.remove(legacyId, pending)) {
+                logger.debug("Analysis contexts were dropped, sending ${pending.method} again")
+                sendToDas(pending)
+            }
+        }
     }
 
     /**
@@ -920,7 +972,12 @@ class DartBridgeLspServer(private val project: Project) : DartLanguageServer, Te
     }
 
     // Helper class to store pending request info.
-    private inner class PendingRequest<T>(val future: CompletableFuture<T>, val responseType: Type) {
+    private inner class PendingRequest<T>(
+        val method: String,
+        val params: JsonElement?,
+        val future: CompletableFuture<T>,
+        val responseType: Type,
+    ) {
         fun complete(resultPayload: JsonElement?) {
             if (resultPayload == null || resultPayload.isJsonNull) {
                 future.complete(null)
