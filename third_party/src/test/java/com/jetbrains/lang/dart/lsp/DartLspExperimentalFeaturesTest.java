@@ -105,6 +105,7 @@ public class DartLspExperimentalFeaturesTest extends CodeInsightFixtureTestCase 
     assertFalse(LspMethod.DIAGNOSTIC_SERVER.isExperimental());
     assertFalse(LspMethod.DOCUMENT_HIGHLIGHT.isExperimental());
     assertFalse(LspMethod.HOVER.isExperimental());
+    assertFalse(LspMethod.SUPER.isExperimental());
     assertFalse(LspMethod.TYPE_DEFINITION.isExperimental());
     assertFalse(LspMethod.WILL_RENAME_FILES.isExperimental());
     assertTrue(LspMethod.CODE_ACTION.isExperimental());
@@ -119,6 +120,7 @@ public class DartLspExperimentalFeaturesTest extends CodeInsightFixtureTestCase 
     assertFalse(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.DIAGNOSTIC_SERVER));
     assertFalse(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.DOCUMENT_HIGHLIGHT));
     assertFalse(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.HOVER));
+    assertFalse(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.SUPER));
     assertFalse(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.WILL_RENAME_FILES));
     assertTrue(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.CODE_ACTION));
     assertTrue(LspMethod.Companion.getExperimentalFeatures().contains(LspMethod.PUBLISH_DIAGNOSTICS));

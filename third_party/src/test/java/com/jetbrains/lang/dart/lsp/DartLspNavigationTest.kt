@@ -41,6 +41,16 @@ class DartLspNavigationTest : DartCodeInsightFixtureTestCase() {
         }
     }
 
+    fun testRunningServerSuperNavigatesWhenExperimentalLspDisabled() {
+        val previous = DartConfigurable.isExperimentalLspFeaturesEnabled(project)
+        try {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, false)
+            checkRunningServerSuperNavigation()
+        } finally {
+            DartConfigurable.setExperimentalLspFeaturesEnabled(project, previous)
+        }
+    }
+
     private fun checkRunningServerSuperNavigation() {
         val target = myFixture.addFileToProject("target.dart", "class Target {}")
         val targetUri = target.virtualFile.url

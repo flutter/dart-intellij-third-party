@@ -28,7 +28,7 @@ enum class LspMethod(
     INLAY_HINT("textDocument/inlayHint", isExperimental = false),
     SEMANTIC_TOKENS_FULL("textDocument/semanticTokens/full", isExperimental = true, presentableName = "syntax highlighting"),
     SHUTDOWN("shutdown"),
-    SUPER("dart/textDocument/super", isExperimental = true, presentableName = "super navigation"),
+    SUPER("dart/textDocument/super", isExperimental = false),
     TYPE_DEFINITION("textDocument/typeDefinition", isExperimental = false),
     PREPARE_RENAME("textDocument/prepareRename", isExperimental = true),
     REFERENCES("textDocument/references", isExperimental = true, presentableName = "references"),

@@ -1530,6 +1530,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertTrue("Experimental features list should contain 'errors and warnings'", experimentalNames.contains("errors and warnings"))
         assertTrue("Experimental features list should contain 'signature help'", experimentalNames.contains("signature help"))
         assertFalse("DOCUMENT_HIGHLIGHT should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.DOCUMENT_HIGHLIGHT))
+        assertFalse("SUPER should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.SUPER))
         assertFalse("REANALYZE should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.REANALYZE))
         assertEquals(LspMethod.REANALYZE, LspMethod.fromMethod("dart/reanalyze"))
     }
@@ -2531,7 +2532,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         checkSuperRouting(true)
     }
 
-    fun testSuperDisabledPreservesLegacyHierarchy() {
+    fun testSuperDisabledWithoutServerDoesNotRequestLegacyHierarchy() {
         checkSuperRouting(false)
     }
 
@@ -2542,15 +2543,8 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             val file = myFixture.configureByText("source.dart", "class Sou<caret>rce {}")
             assertEmpty("No hierarchy work should precede the action", legacyHierarchyArguments)
             com.jetbrains.lang.dart.ide.actions.DartServerGotoSuperHandler().invoke(project, myFixture.editor, file)
-            if (enabled) {
-                assertEquals(0, legacyHierarchyRequests)
-                assertEmpty(legacyHierarchyArguments)
-            } else {
-                // Routing, not supplier invocation count, is the legacy action's contract.
-                assertTrue("OFF must request legacy hierarchy", legacyHierarchyArguments.isNotEmpty())
-                val expected = Triple(DartAnalysisServerService.getInstance(project).getFileUri(file.virtualFile), 6, true)
-                assertTrue("Unexpected legacy requests: $legacyHierarchyArguments", legacyHierarchyArguments.all { it == expected })
-            }
+            assertEquals(0, legacyHierarchyRequests)
+            assertEmpty(legacyHierarchyArguments)
             assertFalse("Neither OFF nor ON without a server may send a custom Super request", capturedRequests.any {
                 it.get("method")?.asString == "lsp.handle" &&
                     it.getAsJsonObject("params")?.getAsJsonObject("lspMessage")?.get("method")?.asString == "dart/textDocument/super"
