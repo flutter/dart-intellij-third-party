@@ -339,8 +339,8 @@ internal object LspWillRenameFilesHandler {
   }
 
   /**
-   * Dart patch: a [RenameFile] in the answer to a `textDocument/rename` request changes the file directly, without a refactoring that
-   * [renameOrMoveRefactoringStarted] would see. This function adds the edits for the references to the renamed files.
+   * Dart patch (IJPL-265830): a [RenameFile] in the answer to a `textDocument/rename` request changes the file directly, without a
+   * refactoring that [renameOrMoveRefactoringStarted] would see. This function adds the edits for the references to the renamed files.
    *
    * Without these edits the imports would break. The files keep their names then, and only the symbol is renamed.
    */

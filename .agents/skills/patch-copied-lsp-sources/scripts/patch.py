@@ -1682,8 +1682,8 @@ internal object LspWillRenameFilesHandler {
   }
 
   /**
-   * Dart patch: a [RenameFile] in the answer to a `textDocument/rename` request changes the file directly, without a refactoring that
-   * [renameOrMoveRefactoringStarted] would see. This function adds the edits for the references to the renamed files.
+   * Dart patch (IJPL-265830): a [RenameFile] in the answer to a `textDocument/rename` request changes the file directly, without a
+   * refactoring that [renameOrMoveRefactoringStarted] would see. This function adds the edits for the references to the renamed files.
    *
    * Without these edits the imports would break. The files keep their names then, and only the symbol is renamed.
    */
@@ -2304,8 +2304,8 @@ def apply_rename_file_patches(base_dir):
     # 22. Rename a file together with the symbol it is named after.
     # - 22a and 22b backport 46bb558bdded (IJPL-254037, RenameFile) and 34f7485624b1 (IJPL-254069, DeleteFile and the client
     #   capabilities). Drop them once the intellij-community sync source includes these commits.
-    # - 22c asks the server for the import updates, which upstream doesn't do. The functions are part of
-    #   LspWillRenameFilesHandler.kt (step 17h). Keep it until fixed upstream in intellij-community.
+    # - 22c asks the server for the import updates, which upstream doesn't do (IJPL-265830). The functions are part of
+    #   LspWillRenameFilesHandler.kt (step 17h). Drop it once the ticket is fixed in the intellij-community sync source.
     source_dir = os.path.join(base_dir, "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp")
 
     # 22a. LspIntentionAction.kt
@@ -2530,7 +2530,7 @@ import com.intellij.platform.dartlsp.impl.features.workspaceFileOperations.LspWi
         readAndEdtWriteAction {
 """,
                 """        val renameEdit = lspServer.sendRequest { it.textDocumentService.rename(params) } ?: return@runWithModalProgressBlocking
-        // Dart patch: if the server renames the file as well, update the imports in the same step
+        // Dart patch (IJPL-265830): if the server renames the file as well, update the imports in the same step
         val workspaceEdit = LspWillRenameFilesHandler.withWillRenameFilesEdits(lspServer, renameEdit)
 
         readAndEdtWriteAction {

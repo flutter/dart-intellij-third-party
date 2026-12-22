@@ -154,7 +154,7 @@ internal class LspRenameHandler : RenameHandler, TitledHandler, DumbAware {
     try {
       runWithModalProgressBlocking(lspServer.project, LspBundle.message("lsp.rename.progress.title")) {
         val renameEdit = lspServer.sendRequest { it.textDocumentService.rename(params) } ?: return@runWithModalProgressBlocking
-        // Dart patch: if the server renames the file as well, update the imports in the same step
+        // Dart patch (IJPL-265830): if the server renames the file as well, update the imports in the same step
         val workspaceEdit = LspWillRenameFilesHandler.withWillRenameFilesEdits(lspServer, renameEdit)
 
         readAndEdtWriteAction {
