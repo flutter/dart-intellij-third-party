@@ -1377,8 +1377,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
 import org.eclipse.lsp4j.FileOperationFilter
 import org.eclipse.lsp4j.FileRename
+import org.eclipse.lsp4j.RenameFile
 import org.eclipse.lsp4j.RenameFilesParams
+import org.eclipse.lsp4j.ResourceOperation
+import org.eclipse.lsp4j.TextDocumentEdit
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import kotlin.time.Duration.Companion.milliseconds
 
 private val LOG = fileLogger()
@@ -1673,8 +1678,57 @@ internal object LspWillRenameFilesHandler {
       val newUri = lspServer.descriptor.getFileUri(LspRenameTargetFile(it.newParentDir, it.newName, it.fileOrDir.isDirectory))
       FileRename(oldUri, newUri)
     }
-    val params = RenameFilesParams(fileRenames)
+    return sendWillRenameFilesRequest(lspServer, RenameFilesParams(fileRenames))
+  }
 
+  /**
+   * Dart patch: a [RenameFile] in the answer to a `textDocument/rename` request changes the file directly, without a refactoring that
+   * [renameOrMoveRefactoringStarted] would see. This function adds the edits for the references to the renamed files.
+   *
+   * Without these edits the imports would break. The files keep their names then, and only the symbol is renamed.
+   */
+  internal suspend fun withWillRenameFilesEdits(lspServer: LspServerImpl, renameEdit: WorkspaceEdit): WorkspaceEdit {
+    val documentChanges = renameEdit.documentChanges ?: return renameEdit
+    val renameFiles = documentChanges.mapNotNull { it.right as? RenameFile }
+    if (renameFiles.isEmpty() || getWillRenameFilters(lspServer).isEmpty()) return renameEdit
+
+    val existingTarget = renameFiles.find { lspServer.descriptor.findFileByUri(it.newUri) != null }
+    val willRenameEdit = if (existingTarget == null) {
+      sendWillRenameFilesRequest(lspServer, RenameFilesParams(renameFiles.map { FileRename(it.oldUri, it.newUri) }))
+    }
+    else null
+
+    if (willRenameEdit == null) {
+      val reason = if (existingTarget != null) "${existingTarget.newUri} already exists" else "no edits for workspace/willRenameFiles"
+      LOG.warn("${lspServer.descriptor}: renaming the symbol without its file: $reason")
+      return WorkspaceEdit(documentChanges.filter { it.right !is RenameFile })
+    }
+    return WorkspaceEdit(mergeTextEdits(documentChanges, willRenameEdit))
+  }
+
+  /**
+   * Both edits refer to the text before the rename. Edits of the same document are therefore merged into one [TextDocumentEdit],
+   * and the other ones come before [documentChanges], which may rename the files.
+   */
+  private fun mergeTextEdits(
+    documentChanges: List<Either<TextDocumentEdit, ResourceOperation>>,
+    willRenameEdit: WorkspaceEdit,
+  ): List<Either<TextDocumentEdit, ResourceOperation>> {
+    val textEditsToAdd = LinkedHashMap<String, TextDocumentEdit>()
+    willRenameEdit.changes?.forEach { (uri, edits) ->
+      textEditsToAdd[uri] = TextDocumentEdit(VersionedTextDocumentIdentifier(uri, null), edits)
+    }
+    willRenameEdit.documentChanges?.mapNotNull { it.left }?.forEach { textEditsToAdd[it.textDocument.uri] = it }
+
+    val merged = documentChanges.map { change ->
+      val textDocumentEdit = change.left ?: return@map change
+      val toAdd = textEditsToAdd.remove(textDocumentEdit.textDocument.uri) ?: return@map change
+      Either.forLeft(TextDocumentEdit(textDocumentEdit.textDocument, textDocumentEdit.edits + toAdd.edits))
+    }
+    return textEditsToAdd.values.map { Either.forLeft<TextDocumentEdit, ResourceOperation>(it) } + merged
+  }
+
+  private suspend fun sendWillRenameFilesRequest(lspServer: LspServerImpl, params: RenameFilesParams): WorkspaceEdit? {
     return try {
       withTimeoutOrNull(WILL_RENAME_FILES_TIMEOUT) {
         lspServer.sendRequest { it.workspaceService.willRenameFiles(params) }
@@ -1731,6 +1785,10 @@ private class LspRenameTargetFile(
 
     # 21. (#945 / IJPL-265559) Guard project service lookups during/after project disposal in LspServerManagerImpl and LspServerImpl.
     apply_disposal_guard_patches(base_dir)
+
+    # 22. (IJPL-254037, IJPL-254069) Apply RenameFile and DeleteFile, and update the imports of a file that a rename renames.
+    # 23. (KTIJ-41612) Undo a rename in several files completely.
+    apply_rename_file_patches(base_dir)
 
     print("Patch applied successfully!")
 
@@ -2137,6 +2195,23 @@ internal fun startInlineRename("""),
             with open(rename_handler_path, "w", encoding="utf-8") as f:
                 f.write(rename_content)
 
+def apply_exact_replacements(file_path, label, replacements):
+    if not os.path.exists(file_path):
+        return
+    with open(file_path, "r", encoding="utf-8") as f:
+        content = f.read()
+    modified = False
+    for old, new in replacements:
+        if new in content:
+            continue
+        if old not in content:
+            raise RuntimeError(f"patch.py {label}: patch anchor not found: {old.splitlines()[0]}")
+        content = content.replace(old, new, 1)
+        modified = True
+    if modified:
+        with open(file_path, "w", encoding="utf-8") as f:
+            f.write(content)
+
 def apply_disposal_guard_patches(base_dir):
     # 21. Guard project service lookups during/after project disposal in LspServerManagerImpl and
     # LspServerImpl (#945 / IJPL-265559).
@@ -2146,26 +2221,9 @@ def apply_disposal_guard_patches(base_dir):
     #   intellij-community sync source includes upstream's disposal guards and IJPL-263459.
     impl_dir = os.path.join(base_dir, "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl")
 
-    def apply_exact_replacements(file_path, label, replacements):
-        if not os.path.exists(file_path):
-            return
-        with open(file_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        modified = False
-        for old, new in replacements:
-            if new in content:
-                continue
-            if old not in content:
-                raise RuntimeError(f"patch.py step 21 ({label}): patch anchor not found: {old.splitlines()[0]}")
-            content = content.replace(old, new, 1)
-            modified = True
-        if modified:
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(content)
-
     apply_exact_replacements(
         os.path.join(impl_dir, "LspServerManagerImpl.kt"),
-        "LspServerManagerImpl.kt",
+        "step 21 (LspServerManagerImpl.kt)",
         [
             (
                 """    if (lspServer.state == Running) {
@@ -2209,7 +2267,7 @@ def apply_disposal_guard_patches(base_dir):
 
     apply_exact_replacements(
         os.path.join(impl_dir, "LspServerImpl.kt"),
-        "LspServerImpl.kt",
+        "step 21 (LspServerImpl.kt)",
         [
             (
                 """      forEachOpenedFile { file ->
@@ -2238,6 +2296,274 @@ def apply_disposal_guard_patches(base_dir):
         LspServerManagerImpl.refreshInlayHints(project)
         LspServerManagerImpl.refreshCodeLenses(project)
       }""",
+            ),
+        ],
+    )
+
+def apply_rename_file_patches(base_dir):
+    # 22. Rename a file together with the symbol it is named after.
+    # - 22a and 22b backport 46bb558bdded (IJPL-254037, RenameFile) and 34f7485624b1 (IJPL-254069, DeleteFile and the client
+    #   capabilities). Drop them once the intellij-community sync source includes these commits.
+    # - 22c asks the server for the import updates, which upstream doesn't do. The functions are part of
+    #   LspWillRenameFilesHandler.kt (step 17h). Keep it until fixed upstream in intellij-community.
+    source_dir = os.path.join(base_dir, "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp")
+
+    # 22a. LspIntentionAction.kt
+    apply_exact_replacements(
+        os.path.join(source_dir, "api/customization/LspIntentionAction.kt"),
+        "step 22a (LspIntentionAction.kt)",
+        [
+            (
+                "import org.eclipse.lsp4j.WorkspaceEdit\n",
+                "import org.eclipse.lsp4j.WorkspaceEdit\nimport java.io.IOException\n",
+            ),
+            (
+                """    workspaceEdit.documentChanges?.let { documentChanges ->
+      if (documentChanges.any { it.isRight && it.right !is CreateFile }) {
+        // TODO support DeleteFile and RenameFile as well
+        return@applyWorkspaceEdit
+      }
+
+      documentChanges.forEach { editOrResourceOperation ->
+        editOrResourceOperation.left?.let { textDocumentEdit ->
+          val document =""",
+                """    workspaceEdit.documentChanges?.let { documentChanges ->
+      documentChanges.forEach { editOrResourceOperation ->
+        editOrResourceOperation.left?.let { textDocumentEdit ->
+          val document =""",
+            ),
+            (
+                """            is DeleteFile -> {} // TODO implement
+            is RenameFile -> {} // TODO implement
+""",
+                """            is DeleteFile -> if (deleteFile(resourceOperation)) uriToCreatedDocumentMap.remove(resourceOperation.uri)
+            is RenameFile -> renameFile(resourceOperation)?.let { uriToCreatedDocumentMap[resourceOperation.newUri] = it }
+""",
+            ),
+            (
+                """    val fileUri = createFile.uri
+    var existingDirUri = PathUtil.getParentPath(fileUri)
+    var existingDir = lspServer.descriptor.findFileByUri(existingDirUri)
+    while (existingDir == null && !existingDirUri.isEmpty()) {
+      existingDirUri = PathUtil.getParentPath(existingDirUri)
+      existingDir = lspServer.descriptor.findFileByUri(existingDirUri)
+    }
+
+    if (existingDir == null) {
+      thisLogger().warn("Ignoring CreateFile(${fileUri}): base directory not found")
+      return null
+    }
+
+    val relativePath = fileUri.substring(existingDirUri.length + 1)
+    val fileName = PathUtil.getFileName(relativePath)
+    val relativeParentPath = PathUtil.getParentPath(relativePath)
+
+    val parentDir = when {
+      relativeParentPath.isEmpty() -> existingDir
+      else -> VfsUtil.createDirectoryIfMissing(existingDir.path + "/" + relativeParentPath)
+    }
+
+    if (parentDir == null) {
+      thisLogger().warn("Failed to create parent directory for CreateFile(${fileUri})")
+      return null
+    }
+
+    val createdFile = parentDir.createChildData(this, fileName)
+    return FileDocumentManager.getInstance().getDocument(createdFile)
+      .also { if (it == null) thisLogger().warn("No Document for created file ${createdFile.path}") }
+  }
+""",
+                """    val fileUri = createFile.uri
+    val parentDir = findOrCreateParentDir(fileUri)
+    if (parentDir == null) {
+      thisLogger().warn("Ignoring CreateFile(${fileUri}): failed to find or create the parent directory")
+      return null
+    }
+
+    val createdFile = parentDir.createChildData(this, PathUtil.getFileName(fileUri))
+    return FileDocumentManager.getInstance().getDocument(createdFile)
+      .also { if (it == null) thisLogger().warn("No Document for created file ${createdFile.path}") }
+  }
+
+  private fun renameFile(renameFile: RenameFile): Document? {
+    val oldUri = renameFile.oldUri
+    val newUri = renameFile.newUri
+
+    val file = lspServer.descriptor.findFileByUri(oldUri)
+    if (file == null) {
+      thisLogger().warn("Ignoring RenameFile($oldUri -> $newUri): file not found")
+      return null
+    }
+
+    if (lspServer.descriptor.findFileByUri(newUri) != null) {
+      thisLogger().warn("Ignoring RenameFile($oldUri -> $newUri): the target file already exists")
+      return null
+    }
+
+    val parentDir = findOrCreateParentDir(newUri)
+    if (parentDir == null) {
+      thisLogger().warn("Ignoring RenameFile($oldUri -> $newUri): failed to find or create the parent directory")
+      return null
+    }
+
+    val newName = PathUtil.getFileName(newUri)
+    try {
+      if (file.parent != parentDir) file.move(this, parentDir)
+      if (file.name != newName) file.rename(this, newName)
+    }
+    catch (e: IOException) {
+      thisLogger().warn("Failed to apply RenameFile($oldUri -> $newUri)", e)
+      return null
+    }
+
+    return FileDocumentManager.getInstance().getDocument(file)
+      .also { if (it == null) thisLogger().warn("No Document for renamed file ${file.path}") }
+  }
+
+  /**
+   * @return `true` when the file was deleted
+   */
+  private fun deleteFile(deleteFile: DeleteFile): Boolean {
+    val fileUri = deleteFile.uri
+
+    val file = lspServer.descriptor.findFileByUri(fileUri)
+    if (file == null) {
+      if (deleteFile.options?.ignoreIfNotExists != true) {
+        thisLogger().warn("Ignoring DeleteFile($fileUri): file not found")
+      }
+      return false
+    }
+
+    if (file.isDirectory && file.children.isNotEmpty() && deleteFile.options?.recursive != true) {
+      thisLogger().warn("Ignoring DeleteFile($fileUri): the directory is not empty, and the delete is not recursive")
+      return false
+    }
+
+    try {
+      file.delete(this)
+    }
+    catch (e: IOException) {
+      thisLogger().warn("Failed to apply DeleteFile($fileUri)", e)
+      return false
+    }
+
+    return true
+  }
+
+  private fun findOrCreateParentDir(fileUri: String): VirtualFile? {
+    var existingDirUri = PathUtil.getParentPath(fileUri)
+    var existingDir = lspServer.descriptor.findFileByUri(existingDirUri)
+    while (existingDir == null && !existingDirUri.isEmpty()) {
+      existingDirUri = PathUtil.getParentPath(existingDirUri)
+      existingDir = lspServer.descriptor.findFileByUri(existingDirUri)
+    }
+
+    if (existingDir == null) {
+      thisLogger().warn("Base directory not found for $fileUri")
+      return null
+    }
+
+    val relativeParentPath = PathUtil.getParentPath(fileUri.substring(existingDirUri.length + 1))
+    return when {
+      relativeParentPath.isEmpty() -> existingDir
+      else -> VfsUtil.createDirectoryIfMissing(existingDir.path + "/" + relativeParentPath)
+    }
+  }
+""",
+            ),
+            (
+                """    val urisToCreate = mutableSetOf<String>()
+""",
+                """    // URIs of the files that will appear only when the resource operations are applied
+    val urisProducedByResourceOps = mutableSetOf<String>()
+""",
+            ),
+            (
+                "          if (!urisToCreate.contains(documentUri)) {\n",
+                "          if (!urisProducedByResourceOps.contains(documentUri)) {\n",
+            ),
+            (
+                """        (editOrResourceOperation.right as? CreateFile)?.uri?.let { urisToCreate.add(it) }
+""",
+                """        editOrResourceOperation.right?.let { resourceOperation ->
+          when (resourceOperation) {
+            is CreateFile -> urisProducedByResourceOps.add(resourceOperation.uri)
+            is RenameFile -> {
+              val document = getDocument(resourceOperation.oldUri) ?: return null
+              result[resourceOperation.oldUri] = document
+              urisProducedByResourceOps.add(resourceOperation.newUri)
+            }
+            else -> {}
+          }
+        }
+""",
+            ),
+        ],
+    )
+
+    # 22b. LspServerDescriptor.kt
+    apply_exact_replacements(
+        os.path.join(source_dir, "api/LspServerDescriptor.kt"),
+        "step 22b (LspServerDescriptor.kt)",
+        [
+            (
+                "          resourceOperations = listOf(ResourceOperationKind.Create)\n",
+                "          resourceOperations = listOf(ResourceOperationKind.Create, ResourceOperationKind.Rename, ResourceOperationKind.Delete)\n",
+            ),
+        ],
+    )
+
+    # 22c. LspRenameHandler.kt
+    apply_exact_replacements(
+        os.path.join(source_dir, "impl/features/rename/LspRenameHandler.kt"),
+        "step 22c (LspRenameHandler.kt)",
+        [
+            (
+                "import com.intellij.platform.dartlsp.impl.LspServerManagerImpl\n",
+                """import com.intellij.platform.dartlsp.impl.LspServerManagerImpl
+import com.intellij.platform.dartlsp.impl.features.workspaceFileOperations.LspWillRenameFilesHandler
+""",
+            ),
+            (
+                """        val workspaceEdit = lspServer.sendRequest { it.textDocumentService.rename(params) } ?: return@runWithModalProgressBlocking
+
+        readAndEdtWriteAction {
+""",
+                """        val renameEdit = lspServer.sendRequest { it.textDocumentService.rename(params) } ?: return@runWithModalProgressBlocking
+        // Dart patch: if the server renames the file as well, update the imports in the same step
+        val workspaceEdit = LspWillRenameFilesHandler.withWillRenameFilesEdits(lspServer, renameEdit)
+
+        readAndEdtWriteAction {
+""",
+            ),
+        ],
+    )
+
+    # 23. Backport 9618e9d39a64 (KTIJ-41612): undo of a rename in several files. Drop it once the intellij-community sync
+    # source includes this commit.
+    apply_exact_replacements(
+        os.path.join(source_dir, "impl/features/rename/LspRenameHandler.kt"),
+        "step 23 (LspRenameHandler.kt)",
+        [
+            (
+                "import com.intellij.openapi.application.WriteAction\n",
+                "import com.intellij.openapi.application.ApplicationManager\nimport com.intellij.openapi.application.WriteAction\n",
+            ),
+            (
+                """            if (!newName.isNullOrBlank() && newName != initialName) {
+              onRename(newName)
+            }
+""",
+                """            if (!newName.isNullOrBlank() && newName != initialName) {
+              // Dart patch (KTIJ-41612): finish the template command first.
+              // Otherwise, undo from another file also reverses the template restore and leaves the declaration renamed.
+              ApplicationManager.getApplication().invokeLater({
+                if (!editor.isDisposed) {
+                  CommandProcessor.getInstance().executeCommand(project, { onRename(newName) }, commandName, null)
+                }
+              }, project.disposed)
+            }
+""",
             ),
         ],
     )

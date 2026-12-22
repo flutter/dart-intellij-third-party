@@ -24,6 +24,7 @@ import com.intellij.openapi.ui.TestInputDialog
 import com.intellij.psi.PsiElement
 import com.intellij.refactoring.rename.RenameHandler
 import com.intellij.refactoring.rename.inplace.VariableInplaceRenameHandler
+import com.intellij.testFramework.PlatformTestUtil
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
 import com.jetbrains.lang.dart.lsp.DartLspServerDescriptor
 import com.jetbrains.lang.dart.sdk.DartConfigurable
@@ -256,6 +257,8 @@ class DartLspRenameHandlersTest : DartCodeInsightFixtureTestCase() {
         val templateState = requireNotNull(TemplateManagerImpl.getTemplateState(myFixture.editor))
         // Enter finishes the template inside a command.
         CommandProcessor.getInstance().executeCommand(project, { templateState.gotoEnd(false) }, null, null)
+        // The rename starts after the command of the template.
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
         // The handler restores the old text and leaves the rename to the server.
         myFixture.checkResult("class Greeter {}\n")
         return newName
