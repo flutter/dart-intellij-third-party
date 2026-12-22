@@ -1,7 +1,7 @@
 ## Unreleased
 
 ### Added
-- *Rename files with classes* on the Dart settings page: renaming `class MyWidget` can also rename `my_widget.dart` and update its imports (*Never*, *Ask* or *Always*; requires experimental LSP features and Dart SDK 3.14.0-258.0.dev or newer) (#717)
+- *Rename files with classes* on the Dart settings page: renaming `class MyWidget` can also rename `my_widget.dart` and update its imports (*Never*, *Ask* or *Always*; requires experimental LSP features and Dart SDK 3.14.0-258.0.dev or newer) (#954)
 
 ### Changed
 - Updating Dart imports when renaming or moving files and directories via LSP (`workspace/willRenameFiles`) is now enabled for all users, including directory moves and multi-file moves (#865)
