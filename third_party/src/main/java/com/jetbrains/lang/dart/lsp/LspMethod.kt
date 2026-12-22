@@ -34,7 +34,7 @@ enum class LspMethod(
     REFERENCES("textDocument/references", isExperimental = true, presentableName = "references"),
     RENAME("textDocument/rename", isExperimental = true, presentableName = "rename"),
     DOCUMENT_SYMBOL("textDocument/documentSymbol", isExperimental = true, presentableName = "document symbols"),
-    SIGNATURE_HELP("textDocument/signatureHelp", isExperimental = true, presentableName = "signature help"),
+    SIGNATURE_HELP("textDocument/signatureHelp", isExperimental = false),
     // Not gated by the experimental LSP flag because it is an internal server lifecycle command.
     REANALYZE("dart/reanalyze", isExperimental = false),
     // Not gated by the experimental LSP flag because there is no workspace/willRenameFiles equivalent in legacy mode.

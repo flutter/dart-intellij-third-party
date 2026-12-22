@@ -25,10 +25,6 @@ import com.jetbrains.lang.dart.DartComponentType;
 import com.jetbrains.lang.dart.DartTokenTypes;
 import com.jetbrains.lang.dart.DartTokenTypesSets;
 import com.jetbrains.lang.dart.ide.index.*;
-import com.jetbrains.lang.dart.ide.info.DartFunctionDescription;
-import com.jetbrains.lang.dart.ide.info.DartOptionalParameterDescription;
-import com.jetbrains.lang.dart.ide.info.DartParameterDescription;
-import com.jetbrains.lang.dart.ide.info.DartParameterInfoHandler;
 import com.jetbrains.lang.dart.psi.*;
 import com.jetbrains.lang.dart.psi.impl.AbstractDartPsiClass;
 import com.jetbrains.lang.dart.psi.impl.DartPsiCompositeElementImpl;
@@ -830,11 +826,11 @@ public final class DartResolveUtil {
 
     if (element instanceof DartSimpleFormalParameter &&
         parentElement instanceof DartNormalFormalParameter &&
-        parentElement.getParent() instanceof DartFormalParameterList &&
-        parentElement.getParent().getParent() instanceof DartFunctionExpression &&
-        parentElement.getParent().getParent().getParent() instanceof DartArgumentList) {
-      final int parameterIndex = getParameterIndex(parentElement, ((DartFormalParameterList)parentElement.getParent()));
-      final int argumentIndex = getArgumentIndex(parentElement.getParent().getParent(), null);
+        parentElement.getParent() instanceof DartFormalParameterList formalParameterList &&
+        formalParameterList.getParent() instanceof DartFunctionExpression functionExpression &&
+        functionExpression.getParent() instanceof DartArgumentList argumentList) {
+      final int parameterIndex = getParameterIndex(parentElement, formalParameterList);
+      final int argumentIndex = getArgumentIndex(functionExpression, argumentList);
       final DartCallExpression callExpression = PsiTreeUtil.getParentOfType(element, DartCallExpression.class);
       final DartReference callReference = callExpression == null ? null : (DartReference)callExpression.getExpression();
       final PsiElement target = callReference == null ? null : callReference.resolve();
@@ -919,58 +915,17 @@ public final class DartResolveUtil {
     return finalResult == null ? DartClassResolveResult.EMPTY : finalResult;
   }
 
-  public static int getArgumentIndex(@Nullable PsiElement place, @Nullable DartFunctionDescription functionDescription) {
-    if (place == null) return -1;
-
+  private static int getArgumentIndex(@NotNull PsiElement argument, @NotNull DartArgumentList argumentList) {
     int parameterIndex = -1;
-    final DartArgumentList argumentList = PsiTreeUtil.getParentOfType(place, DartArgumentList.class, false);
-    String selectedArgumentName = null;
-    if (place == argumentList) {
-      final DartFunctionDescription functionDescription2 =
-        DartFunctionDescription.tryGetDescription((DartCallExpression)argumentList.getParent());
-      // the last one
-      parameterIndex = functionDescription2 == null ? -1 : functionDescription2.getParameters().length - 1;
-    }
-    else if (argumentList != null) {
-      final SmartList<DartPsiCompositeElement> allArguments = new SmartList<>();
-      allArguments.addAll(argumentList.getExpressionList());
-      allArguments.addAll(argumentList.getNamedArgumentList());
-      for (DartPsiCompositeElement expression : allArguments) {
-        ++parameterIndex;
-        if (expression.getTextRange().getEndOffset() >= place.getTextRange().getStartOffset()) {
-          if (expression instanceof DartNamedArgument) {
-            selectedArgumentName = ((DartNamedArgument)expression).getParameterReferenceExpression().getText();
-          }
-          break;
-        }
+    final SmartList<DartPsiCompositeElement> allArguments = new SmartList<>();
+    allArguments.addAll(argumentList.getExpressionList());
+    allArguments.addAll(argumentList.getNamedArgumentList());
+    for (DartPsiCompositeElement expression : allArguments) {
+      ++parameterIndex;
+      if (expression.getTextRange().getEndOffset() >= argument.getTextRange().getStartOffset()) {
+        break;
       }
     }
-    else if (UsefulPsiTreeUtil.getPrevSiblingSkipWhiteSpacesAndComments(place, true) instanceof DartArgumentList prevSibling) {
-      // seems foo(param1, param2<caret>)
-      assert prevSibling != null;
-      // callExpression -> arguments -> argumentList
-      parameterIndex = prevSibling.getExpressionList().size() + prevSibling.getNamedArgumentList().size();
-      // If the last argument list doesn't end with a comma, then the index needs to be decremented
-      if (prevSibling.getLastChild().getNode().getElementType() != DartTokenTypes.COMMA) {
-        parameterIndex--;
-      }
-    }
-    else if (DartParameterInfoHandler.findElementForParameterInfo(place) != null) {
-      // foo(<caret>), new Foo(<caret>) or @Foo(<caret>)
-      parameterIndex = 0;
-    }
-
-    if (functionDescription != null && selectedArgumentName != null) {
-      final DartParameterDescription[] dartParameterDescriptions = functionDescription.getParameters();
-      final DartOptionalParameterDescription[] dartOptionalParameterDescriptions = functionDescription.getOptionalParameters();
-
-      for (int i = 0; i < dartOptionalParameterDescriptions.length; i++) {
-        if (dartOptionalParameterDescriptions[i].getText().contains(selectedArgumentName)) {
-          return dartParameterDescriptions.length + i;
-        }
-      }
-    }
-
     return parameterIndex;
   }
 
