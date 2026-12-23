@@ -191,7 +191,10 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
 
   private @Nullable DartProblemsViewPanel getProblemsViewPanel() {
     ToolWindow toolWindow = getDartAnalysisToolWindow();
-    Content content = toolWindow != null ? toolWindow.getContentManager().getContent(0) : null;
+    if (toolWindow == null) return null;
+    Content content = toolWindow.getContentManager().getContentCount() > 0
+                      ? toolWindow.getContentManager().getContent(0)
+                      : null;
     return content != null ? (DartProblemsViewPanel)content.getComponent() : null;
   }
 
@@ -203,7 +206,8 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
 
   void setTabTitle(@TabTitle @NotNull String tabTitle) {
     ToolWindow toolWindow = getDartAnalysisToolWindow();
-    Content content = toolWindow != null ? toolWindow.getContentManager().getContent(0) : null;
+    if (toolWindow == null || toolWindow.getContentManager().getContentCount() == 0) return;
+    Content content = toolWindow.getContentManager().getContent(0);
     if (content != null) {
       content.setDisplayName(tabTitle);
     }
@@ -370,8 +374,8 @@ public final class DartProblemsView implements PersistentStateComponent<DartProb
 
     // Calling getProblemsViewPanel() here also ensures that the tool window contents becomes visible when Analysis server starts
     DartProblemsViewPanel panel = getProblemsViewPanel();
-    if (panel != null &&
-        myPresentationHelper.setCurrentFile(file) &&
+    if (myPresentationHelper.setCurrentFile(file) &&
+        panel != null &&
         myPresentationHelper.getFileFilterMode() != DartProblemsViewSettings.FileFilterMode.All) {
       panel.fireGroupingOrFilterChanged();
     }

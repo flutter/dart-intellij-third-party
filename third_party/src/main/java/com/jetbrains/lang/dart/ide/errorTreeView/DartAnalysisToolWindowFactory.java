@@ -10,6 +10,7 @@ import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentFactory;
+import com.jetbrains.lang.dart.DartEditorListener;
 import org.jetbrains.annotations.NotNull;
 
 final class DartAnalysisToolWindowFactory implements ToolWindowFactory, DumbAware {
@@ -22,12 +23,16 @@ final class DartAnalysisToolWindowFactory implements ToolWindowFactory, DumbAwar
 
   @Override
   public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
-    DartProblemsViewPanel panel = new DartProblemsViewPanel(project, DartProblemsView.getInstance(project).getPresentationHelper());
+    DartProblemsView problemsView = DartProblemsView.getInstance(project);
+    if (problemsView.getCurrentFile() == null) {
+      problemsView.setInitialCurrentFileBeforeServerStart(DartEditorListener.getCurrentOpenFile(project));
+    }
+    DartProblemsViewPanel panel = new DartProblemsViewPanel(project, problemsView.getPresentationHelper());
     Content content = ContentFactory.getInstance().createContent(panel, "", false);
     toolWindow.getContentManager().addContent(content);
     toolWindow.setAvailable(true);
 
-    DartProblemsView.getInstance(project).panelCreated(panel);
+    problemsView.panelCreated(panel);
 
     if (PropertiesComponent.getInstance(project).getBoolean(TOOL_WINDOW_VISIBLE_PROPERTY, true)) {
       toolWindow.activate(null, false);

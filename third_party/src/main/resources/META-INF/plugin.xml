@@ -338,6 +338,8 @@
     <listener class="com.jetbrains.lang.dart.lsp.DartLspProjectCodeStyleListener"
               topic="com.intellij.psi.codeStyle.CodeStyleSettingsListener"/>
     <listener class="com.jetbrains.lang.dart.DartWorkspaceModelChangeListener" topic="com.intellij.platform.backend.workspace.WorkspaceModelChangeListener"/>
+    <listener class="com.jetbrains.lang.dart.DartEditorListener"
+              topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
     <listener class="com.jetbrains.lang.dart.ide.errorTreeView.DartAnalysisToolWindowFactory$DartToolWindowManagerListener"
               topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener"/>
     <!-- Reports uses of the Dart live templates (analytics). -->
