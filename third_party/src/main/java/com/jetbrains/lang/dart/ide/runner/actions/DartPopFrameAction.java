@@ -9,11 +9,17 @@ import com.intellij.xdebugger.XDebugSession;
 import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.impl.ui.DebuggerUIUtil;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.ide.runner.server.vmService.frame.DartVmServiceStackFrame;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 public class DartPopFrameAction extends AnAction implements DumbAware {
+  /** The analytics id. Debug sessions create their own instances, which aren't registered with the ActionManager. */
+  public static final String ID = "Dart.debugger.dropFrame";
+
   public DartPopFrameAction() {
     Presentation presentation = getTemplatePresentation();
     presentation.setText(DartBundle.messagePointer("dart.pop.frame.action.text"));
@@ -23,10 +29,24 @@ public class DartPopFrameAction extends AnAction implements DumbAware {
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
-    DartVmServiceStackFrame frame = getStackFrame(e);
-    if (frame != null) {
-      frame.dropFrame();
+    if (dropCurrentFrame(e)) {
+      // The frame is never reported.
+      Analytics.report(AnalyticsData.forAction(ID, e));
     }
+  }
+
+  /**
+   * Asks the debugger to drop the current frame of the event's debug session, if that is a Dart frame. Overridden in tests, which
+   * have no debug session.
+   *
+   * @return whether there was a Dart frame, and so a drop was requested
+   */
+  @VisibleForTesting
+  boolean dropCurrentFrame(@NotNull AnActionEvent e) {
+    DartVmServiceStackFrame frame = getStackFrame(e);
+    if (frame == null) return false;
+    frame.dropFrame();
+    return true;
   }
 
   @Override

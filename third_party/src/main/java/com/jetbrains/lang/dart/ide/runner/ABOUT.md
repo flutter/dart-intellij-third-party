@@ -23,7 +23,13 @@ integration live in subpackages.
   add, which reports an analytics event when it is followed.
 - `DartExecutionHelper`: shows and clears analysis-issue notifications at
   launch time and computes the scope of files that can affect execution.
-- `actions/DartPopFrameAction`: the debugger "Drop Frame" action.
+- `actions/DartPopFrameAction`: the debugger's "Drop Frame (Dart)" button. A
+  click that asked the debugger to drop a Dart frame reports an action event
+  with the explicit id `Dart.debugger.dropFrame` (`DartPopFrameAction.ID`):
+  debug sessions create their own instances, which aren't registered with
+  the `ActionManager`. Never the frame. The event counts requests, not
+  successful drops, and its `place` is the debugger toolbar's
+  (`DebuggerToolbar`; read from the 2026.1 platform, not tried).
 - `base/`: `DartRunConfiguration` (interface), `DartRunConfigurationBase`
   (shared base for command-line and test configurations), and
   `DartDebuggerEditorsProvider`.
@@ -65,4 +71,5 @@ integration live in subpackages.
 
 - `com.jetbrains.lang.dart.ide.runner.DartConsoleFilterTest`
 - `com.jetbrains.lang.dart.ide.runner.DartConsoleLinkAnalyticsTest`
+- `com.jetbrains.lang.dart.ide.runner.actions.DartPopFrameActionTest`
 - See the subpackage ABOUT files for debugger and test-runner coverage.
