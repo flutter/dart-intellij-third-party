@@ -29,7 +29,6 @@ import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import com.intellij.openapi.util.registry.Registry
-import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -99,6 +98,7 @@ import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpSupport
 import com.intellij.platform.dartlsp.api.customization.LspTypeHierarchySupport
 import com.intellij.platform.dartlsp.api.customization.LspWorkspaceSymbolDisabled
 import com.intellij.psi.PsiFile
+import com.intellij.util.execution.ParametersListUtil
 import com.intellij.util.io.URLUtil
 import com.jetbrains.lang.dart.DartBundle
 import com.jetbrains.lang.dart.DartFileType
@@ -418,7 +418,7 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
             val clientId = ApplicationNamesInfo.getInstance().fullProductName.replace(' ', '-')
             val clientVersion = ApplicationInfo.getInstance().apiVersion
             val commandLine = GeneralCommandLine(runtimePath).apply {
-                addParameters(StringUtil.split(readRegistryString("dart.server.vm.options"), " "))
+                addParameters(ParametersListUtil.parse(readRegistryString("dart.server.vm.options")))
                 addParameter("language-server")
                 addParameter("--protocol=lsp")
                 addParameter("--client-id=$clientId")
@@ -426,7 +426,7 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
                 if (suppressAnalytics) {
                     addParameter("--suppress-analytics")
                 }
-                addParameters(StringUtil.split(readRegistryString("dart.server.additional.arguments"), " "))
+                addParameters(ParametersListUtil.parse(readRegistryString("dart.server.additional.arguments")))
                 if (!workDirectory.isNullOrEmpty()) {
                     withWorkDirectory(workDirectory)
                 }

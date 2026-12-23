@@ -36,8 +36,10 @@ class DartLspNativeLaunchTest : BasePlatformTestCase() {
         val sdk = configureFakeSdk(sdkDir, enableOnModule = false)
         val workDir = FileUtil.createTempDirectory("dart-lsp-workdir", null, true)
 
-        Registry.get("dart.server.vm.options").setValue("--observe=0 --pause-isolates-on-exit=false", testRootDisposable)
-        Registry.get("dart.server.additional.arguments").setValue("--lsp-test-flag=1 --verbose", testRootDisposable)
+        Registry.get("dart.server.vm.options")
+            .setValue("  --observe=0   -Dmsg=\"hello world\"  ", testRootDisposable)
+        Registry.get("dart.server.additional.arguments")
+            .setValue("--protocol-traffic-log=\"/tmp/my log.txt\" --instrumentation-log-file=C:\\Users\\dev\\das.log", testRootDisposable)
         Analytics.setEnvironmentOverridesForTests(mapOf("DASH__TEST_MARKER" to "native-lsp"), testRootDisposable)
 
         val expectedClientId = ApplicationNamesInfo.getInstance().fullProductName.replace(' ', '-')
@@ -55,7 +57,7 @@ class DartLspNativeLaunchTest : BasePlatformTestCase() {
         val params = cmdWithSuppress.parametersList.parameters
         val langServerIndex = params.indexOf("language-server")
         assertTrue("language-server parameter must be present", langServerIndex >= 0)
-        assertEquals(listOf("--observe=0", "--pause-isolates-on-exit=false"), params.subList(0, langServerIndex))
+        assertEquals(listOf("--observe=0", "-Dmsg=hello world"), params.subList(0, langServerIndex))
         assertEquals(
             listOf(
                 "language-server",
@@ -63,8 +65,8 @@ class DartLspNativeLaunchTest : BasePlatformTestCase() {
                 "--client-id=$expectedClientId",
                 "--client-version=$expectedClientVersion",
                 "--suppress-analytics",
-                "--lsp-test-flag=1",
-                "--verbose",
+                "--protocol-traffic-log=/tmp/my log.txt",
+                "--instrumentation-log-file=C:\\Users\\dev\\das.log",
             ),
             params.subList(langServerIndex, params.size),
         )
