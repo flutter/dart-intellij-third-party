@@ -402,6 +402,27 @@ class DartLspConfigurationSyncTest : DartCodeInsightFixtureTestCase() {
         assertEquals(0, refreshes)
     }
 
+    fun testChangingRenameFilesWithClassesNotifiesTheServer() {
+        try {
+            connectConfigurationClient()
+            assertEquals("never", pullDartConfiguration().get("renameFilesWithClasses").asString)
+
+            DartRenameFilesWithClasses.set(project, DartRenameFilesWithClasses.NEVER)
+            assertTrue(capturedNotifications.isEmpty())
+
+            DartRenameFilesWithClasses.set(project, DartRenameFilesWithClasses.ASK)
+            assertConfigurationNotifications()
+            assertEquals("prompt", pullDartConfiguration().get("renameFilesWithClasses").asString)
+
+            DartRenameFilesWithClasses.set(project, DartRenameFilesWithClasses.ALWAYS)
+            assertConfigurationNotifications(2)
+            assertEquals("always", pullDartConfiguration().get("renameFilesWithClasses").asString)
+            assertEquals(0, refreshes)
+        } finally {
+            DartRenameFilesWithClasses.set(project, DartRenameFilesWithClasses.NEVER)
+        }
+    }
+
     private fun enableTypeHints() {
         DeclarativeInlayHintsSettings.getInstance()
             .setProviderEnabled(DartTypesInlayHintsProvider.PROVIDER_ID, true)

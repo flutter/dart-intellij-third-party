@@ -18,7 +18,9 @@ SDK discovery and validation, SDK update checks, and the Dart settings page.
   across the plugin to gate features on the SDK version.
 - `DartSdkUpdateOption`: update-check channel (`DoNotCheck`, `Stable`, `StableAndDev`).
 - `DartConfigurable` (+ `.form`): the Dart settings page. Also exposes project flags such as
-  `isExperimentalLspFeaturesEnabled`, `isLspCodeActionsEnabled`, and the webdev port.
+  `isExperimentalLspFeaturesEnabled`, `isLspCodeActionsEnabled`, and the webdev port. *Rename files
+  with classes* (`DartRenameFilesWithClasses` in [lsp](../lsp/ABOUT.md)) is enabled only with
+  experimental LSP features and Dart SDK `3.14.0-258.0.dev` or later.
 
 ## Invariants
 - `DartSdkLibraryPresentationProvider` and `DartPackagesLibraryType` are registered in

@@ -34,8 +34,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
 import org.eclipse.lsp4j.FileOperationFilter
 import org.eclipse.lsp4j.FileRename
+import org.eclipse.lsp4j.RenameFile
 import org.eclipse.lsp4j.RenameFilesParams
+import org.eclipse.lsp4j.ResourceOperation
+import org.eclipse.lsp4j.TextDocumentEdit
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceEdit
+import org.eclipse.lsp4j.jsonrpc.messages.Either
 import kotlin.time.Duration.Companion.milliseconds
 
 private val LOG = fileLogger()
@@ -330,8 +335,57 @@ internal object LspWillRenameFilesHandler {
       val newUri = lspServer.descriptor.getFileUri(LspRenameTargetFile(it.newParentDir, it.newName, it.fileOrDir.isDirectory))
       FileRename(oldUri, newUri)
     }
-    val params = RenameFilesParams(fileRenames)
+    return sendWillRenameFilesRequest(lspServer, RenameFilesParams(fileRenames))
+  }
 
+  /**
+   * Dart patch (IJPL-265830): a [RenameFile] in the answer to a `textDocument/rename` request changes the file directly, without a
+   * refactoring that [renameOrMoveRefactoringStarted] would see. This function adds the edits for the references to the renamed files.
+   *
+   * Without these edits the imports would break. The files keep their names then, and only the symbol is renamed.
+   */
+  internal suspend fun withWillRenameFilesEdits(lspServer: LspServerImpl, renameEdit: WorkspaceEdit): WorkspaceEdit {
+    val documentChanges = renameEdit.documentChanges ?: return renameEdit
+    val renameFiles = documentChanges.mapNotNull { it.right as? RenameFile }
+    if (renameFiles.isEmpty() || getWillRenameFilters(lspServer).isEmpty()) return renameEdit
+
+    val existingTarget = renameFiles.find { lspServer.descriptor.findFileByUri(it.newUri) != null }
+    val willRenameEdit = if (existingTarget == null) {
+      sendWillRenameFilesRequest(lspServer, RenameFilesParams(renameFiles.map { FileRename(it.oldUri, it.newUri) }))
+    }
+    else null
+
+    if (willRenameEdit == null) {
+      val reason = if (existingTarget != null) "${existingTarget.newUri} already exists" else "no edits for workspace/willRenameFiles"
+      LOG.warn("${lspServer.descriptor}: renaming the symbol without its file: $reason")
+      return WorkspaceEdit(documentChanges.filter { it.right !is RenameFile })
+    }
+    return WorkspaceEdit(mergeTextEdits(documentChanges, willRenameEdit))
+  }
+
+  /**
+   * Both edits refer to the text before the rename. Edits of the same document are therefore merged into one [TextDocumentEdit],
+   * and the other ones come before [documentChanges], which may rename the files.
+   */
+  private fun mergeTextEdits(
+    documentChanges: List<Either<TextDocumentEdit, ResourceOperation>>,
+    willRenameEdit: WorkspaceEdit,
+  ): List<Either<TextDocumentEdit, ResourceOperation>> {
+    val textEditsToAdd = LinkedHashMap<String, TextDocumentEdit>()
+    willRenameEdit.changes?.forEach { (uri, edits) ->
+      textEditsToAdd[uri] = TextDocumentEdit(VersionedTextDocumentIdentifier(uri, null), edits)
+    }
+    willRenameEdit.documentChanges?.mapNotNull { it.left }?.forEach { textEditsToAdd[it.textDocument.uri] = it }
+
+    val merged = documentChanges.map { change ->
+      val textDocumentEdit = change.left ?: return@map change
+      val toAdd = textEditsToAdd.remove(textDocumentEdit.textDocument.uri) ?: return@map change
+      Either.forLeft(TextDocumentEdit(textDocumentEdit.textDocument, textDocumentEdit.edits + toAdd.edits))
+    }
+    return textEditsToAdd.values.map { Either.forLeft<TextDocumentEdit, ResourceOperation>(it) } + merged
+  }
+
+  private suspend fun sendWillRenameFilesRequest(lspServer: LspServerImpl, params: RenameFilesParams): WorkspaceEdit? {
     return try {
       withTimeoutOrNull(WILL_RENAME_FILES_TIMEOUT) {
         lspServer.sendRequest { it.workspaceService.willRenameFiles(params) }

@@ -13,6 +13,7 @@ import com.jetbrains.lang.dart.DartLanguage
 internal object DartLspWorkspaceConfiguration {
     const val SECTION = "dart"
     const val LINE_LENGTH_KEY = "lineLength"
+    const val RENAME_FILES_WITH_CLASSES_KEY = "renameFilesWithClasses"
 
     // A negative Dart-specific margin is not a width. Let the formatter select its default.
     fun lineLength(project: Project): Int? =
@@ -22,5 +23,6 @@ internal object DartLspWorkspaceConfiguration {
         JsonObject().apply {
             add(DartLspInlayHintsConfiguration.INLAY_HINTS_KEY, DartLspInlayHintsConfiguration.buildInlayHints())
             lineLength(project)?.let { addProperty(LINE_LENGTH_KEY, it) }
+            addProperty(RENAME_FILES_WITH_CLASSES_KEY, DartRenameFilesWithClasses.get(project).serverValue)
         }
 }

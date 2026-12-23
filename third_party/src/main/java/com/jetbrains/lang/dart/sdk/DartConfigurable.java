@@ -50,6 +50,7 @@ import com.jetbrains.lang.dart.analytics.SettingsChangeData;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.flutter.FlutterUtil;
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServerManager;
+import com.jetbrains.lang.dart.lsp.DartRenameFilesWithClasses;
 import com.jetbrains.lang.dart.lsp.LspMethod;
 import com.jetbrains.lang.dart.ui.BasicComboBoxWithBrowseButton;
 import org.jetbrains.annotations.Nls;
@@ -107,6 +108,8 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
   private static final String DART_LSP_EXPERIMENTAL_ENABLED = "dart.lsp.experimental.enabled";
   @VisibleForTesting
   static final String EXPERIMENTAL_LSP_FEATURES_SETTING_ID = "experimental_lsp_features";
+  private JBLabel myRenameFilesWithClassesLabel;
+  private ComboBox<DartRenameFilesWithClasses> myRenameFilesWithClassesCombo;
 
   private final @NotNull Project myProject;
   private final boolean myShowModulesPanel;
@@ -128,6 +131,10 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
       .filter(Objects::nonNull)
       .collect(Collectors.joining(", "));
     myExperimentalLspFeaturesCheckBox.setText(DartBundle.message("settings.page.checkbox.experimental.lsp.features", lspFeatures));
+    myExperimentalLspFeaturesCheckBox.addActionListener(e -> updateControlsEnabledState());
+
+    myRenameFilesWithClassesCombo.setModel(new DefaultComboBoxModel<>(DartRenameFilesWithClasses.values()));
+    myRenameFilesWithClassesCombo.setRenderer(SimpleListCellRenderer.create("", DartRenameFilesWithClasses::getPresentableName));
   }
 
   private void initEnableDartSupportCheckBox() {
@@ -280,6 +287,8 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
     if (myExperimentalLspFeaturesCheckBox.isSelected() != isExperimentalLspFeaturesEnabled(myProject)) return true;
 
+    if (myRenameFilesWithClassesCombo.getSelectedItem() != DartRenameFilesWithClasses.get(myProject)) return true;
+
     if (myShowModulesPanel) {
       final Module[] selectedModules = myModulesCheckboxTreeTable.getCheckedNodes(Module.class);
       if (selectedModules.length != myModulesWithDartSdkLibAttachedInitial.size()) return true;
@@ -326,6 +335,7 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
     myPortField.setNumber(getWebdevPort(myProject));
 
     myExperimentalLspFeaturesCheckBox.setSelected(isExperimentalLspFeaturesEnabled(myProject));
+    myRenameFilesWithClassesCombo.setSelectedItem(DartRenameFilesWithClasses.get(myProject));
 
     if (myShowModulesPanel) {
       final CheckedTreeNode rootNode = (CheckedTreeNode)myModulesCheckboxTreeTable.getTree().getModel().getRoot();
@@ -400,6 +410,11 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
     ApplicationManager.getApplication().runWriteAction(runnable);
 
+    if (myEnableDartSupportCheckBox.isSelected() &&
+        myRenameFilesWithClassesCombo.getSelectedItem() instanceof DartRenameFilesWithClasses renameFilesWithClasses) {
+      DartRenameFilesWithClasses.set(myProject, renameFilesWithClasses);
+    }
+
     reportExperimentalLspFeaturesChange(myProject, myEnableDartSupportCheckBox.isSelected(),
                                         initialExperimentalEnabled, currentExperimentalEnabled);
 
@@ -434,7 +449,18 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
   private void updateControlsEnabledState() {
     UIUtil.setEnabled(mySettingsPanel, myEnableDartSupportCheckBox.isSelected(), true);
 
-    final boolean flutter = FlutterUtil.getFlutterRoot(getTextFromCombo(mySdkPathComboWithBrowse)) != null;
+    final String sdkHomePath = getTextFromCombo(mySdkPathComboWithBrowse);
+    final String sdkVersion = DartSdkUtil.getSdkVersion(sdkHomePath);
+    // The server can only be told about a change of the setting since this version.
+    final boolean renameFilesWithClassesSupported =
+      sdkVersion != null && DartAnalysisServerService.isDartSdkVersionSufficientForLspInlayHintsConfiguration(sdkVersion);
+    final boolean renameFilesWithClassesEnabled = myEnableDartSupportCheckBox.isSelected() &&
+                                                  myExperimentalLspFeaturesCheckBox.isSelected() &&
+                                                  renameFilesWithClassesSupported;
+    myRenameFilesWithClassesLabel.setEnabled(renameFilesWithClassesEnabled);
+    myRenameFilesWithClassesCombo.setEnabled(renameFilesWithClassesEnabled);
+
+    final boolean flutter = FlutterUtil.getFlutterRoot(sdkHomePath) != null;
     myCheckSdkUpdateCheckBox.setVisible(!flutter);
     final boolean enabled = myCheckSdkUpdateCheckBox.isVisible() &&
                             myCheckSdkUpdateCheckBox.isEnabled() &&

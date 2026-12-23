@@ -628,6 +628,12 @@ public final class DartAnalysisServerService implements Disposable {
 
       JsonObject workspaceEdit = new JsonObject();
       workspaceEdit.addProperty("documentChanges", true);
+      if (isDartSdkVersionSufficientForLspRename(sdkVersion)) {
+        // Without this the server never renames a file together with its class.
+        JsonArray resourceOperations = new JsonArray();
+        resourceOperations.add("rename");
+        workspaceEdit.add("resourceOperations", resourceOperations);
+      }
       workspace.add("workspaceEdit", workspaceEdit);
 
       JsonObject fileOperations = new JsonObject();

@@ -9,6 +9,7 @@ import com.intellij.codeInsight.template.impl.Variable
 import com.intellij.ide.TitledHandler
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.application.readAndEdtWriteAction
 import com.intellij.openapi.command.CommandProcessor
@@ -26,6 +27,7 @@ import com.intellij.platform.dartlsp.api.LspBundle
 import com.intellij.platform.dartlsp.api.customization.LspRenameSupport
 import com.intellij.platform.dartlsp.impl.LspServerImpl
 import com.intellij.platform.dartlsp.impl.LspServerManagerImpl
+import com.intellij.platform.dartlsp.impl.features.workspaceFileOperations.LspWillRenameFilesHandler
 import com.intellij.platform.dartlsp.impl.util.LspWorkspaceEditApplier
 import com.intellij.platform.dartlsp.util.getRangeInDocument
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
@@ -151,7 +153,9 @@ internal class LspRenameHandler : RenameHandler, TitledHandler, DumbAware {
   private fun performRename(editor: Editor, lspServer: LspServerImpl, params: RenameParams) {
     try {
       runWithModalProgressBlocking(lspServer.project, LspBundle.message("lsp.rename.progress.title")) {
-        val workspaceEdit = lspServer.sendRequest { it.textDocumentService.rename(params) } ?: return@runWithModalProgressBlocking
+        val renameEdit = lspServer.sendRequest { it.textDocumentService.rename(params) } ?: return@runWithModalProgressBlocking
+        // Dart patch (IJPL-265830): if the server renames the file as well, update the imports in the same step
+        val workspaceEdit = LspWillRenameFilesHandler.withWillRenameFilesEdits(lspServer, renameEdit)
 
         readAndEdtWriteAction {
           val applier = LspWorkspaceEditApplier.create(lspServer, workspaceEdit) ?: return@readAndEdtWriteAction value(Unit)
@@ -281,7 +285,13 @@ internal fun startInlineRename(
             val newName = templateState.getVariableValue(PRIMARY_VARIABLE_NAME)?.text
             restoreDocument()
             if (!newName.isNullOrBlank() && newName != initialName) {
-              onRename(newName)
+              // Dart patch (KTIJ-41612): finish the template command first.
+              // Otherwise, undo from another file also reverses the template restore and leaves the declaration renamed.
+              ApplicationManager.getApplication().invokeLater({
+                if (!editor.isDisposed) {
+                  CommandProcessor.getInstance().executeCommand(project, { onRename(newName) }, commandName, null)
+                }
+              }, project.disposed)
             }
           }
         }
