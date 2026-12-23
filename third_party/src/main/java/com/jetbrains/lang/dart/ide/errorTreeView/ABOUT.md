@@ -7,7 +7,8 @@ The Dart Analysis tool window (problems table with filters and settings) and act
 ## Interface
 - `DartAnalysisToolWindowFactory` - `ToolWindowFactory` creating the Dart Analysis tool window.
 - `DartProblemsView` - project `PersistentStateComponent<DartProblemsViewSettings>` owning the problems panel and its state. It also shows the notification about analysis errors when a launch finds some (`showErrorNotification`). Clicks on that notification's "Open Dart Analysis", "Don't show for this session" and "Never show again" actions report action events with `place=DartAnalysisNotification` (see [analytics](../../analytics/ABOUT.md)).
-- `DartProblemsViewPanel` - tool window panel (table, toolbar, copy support). Its own (unregistered) actions report action analytics with the explicit `*_ACTION_ID` ids (`dart.problems.view.*`): filter, group by severity, server settings, jump to source, open documentation, and apply fix. The autoscroll-to-source toggle doesn't report.
+- `DartProblemsViewPanel` - tool window panel (table, toolbar, copy support). Its own (unregistered) actions report action analytics with the explicit `*_ACTION_ID` ids (`dart.problems.view.*`): filter, group by severity, server settings, jump to source, open documentation, and apply fix. The autoscroll-to-source toggle doesn't report. Right-click quick fixes delegate to `DartProblemsViewLspQuickFixes` (LSP `textDocument/codeAction`) when `DartConfigurable.isLspCodeActionsEnabled` is true, and fall back to legacy `DartAnalysisServerService.askForFixesAndWaitABitIfReceivedQuickly` otherwise.
+- `DartProblemsViewLspQuickFixes` - background `ActionGroup` helper that queries `textDocument/codeAction` (`CodeActionKind.QuickFix`) from the running `DartLspServerSupportProvider` server for a selected `DartProblem`, filters to matching diagnostics, resolves/applies fixes via `LspIntentionAction` inside a command, and reports `APPLY_FIX_ACTION_ID`.
 - `DartProblemsTableModel` / `DartProblem` / `DartProblemsPresentationHelper` - table rows and filtering/presentation logic.
 - `DartProblemsFilterForm` / `DartAnalysisServerSettingsForm` (`.java`/`.form`) - filter and server-settings popups.
 - `DartProblemsViewSettings` - persisted filter/scope settings bean.
@@ -26,3 +27,4 @@ The Dart Analysis tool window (problems table with filters and settings) and act
 - Automated tests in `com.jetbrains.lang.dart.lsp.DartLsp4jClientTest`; manually verify via the Dart Analysis tool window and its toolbar actions.
 - `AnalysisServerDiagnosticsActionTest.kt` verifies the basic update logic of `AnalysisServerDiagnosticsAction`.
 - `DartProblemsViewNotificationAnalyticsTest.kt` verifies the analytics events of the notification's three actions.
+- `DartProblemsViewLspQuickFixesTest.kt` verifies LSP quick-fix range conversion, filtering, closed-file edits, `codeAction/resolve`, command execution, stale-version guards, server lookup, and panel gating.
