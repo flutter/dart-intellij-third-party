@@ -19,6 +19,7 @@ enforce standard modern Java/Kotlin coding conventions, but strictly police the 
   - In `AnAction`, ensure `getActionUpdateThread()` is implemented for 2022.3+ compatibility.
 - **Performance:**
   - In loops over PSI elements or Virtual Files, always call `ProgressManager.checkCanceled()` to allow the IDE to cancel the operation if the user starts typing.
+- **Cancellation:** On the platforms this plugin supports (`pluginSinceBuild = 253`, i.e. 2025.3 and newer), `com.intellij.openapi.progress.ProcessCanceledException` extends `java.util.concurrent.CancellationException` (the same class as `kotlinx.coroutines.CancellationException`). A `catch (CancellationException)` that rethrows, placed before a broader `catch (Exception)`/`catch (Throwable)`, therefore already rethrows `ProcessCanceledException`: do not ask for a separate `catch (ProcessCanceledException)`, an extra import, or a multi-catch of both (Java rejects multi-catch of related types). Do flag a broad `catch` with no preceding `CancellationException`/`ControlFlowException` rethrow, which does swallow cancellation.
 - **Resource Management & Memory Leaks:**
   - The IntelliJ platform uses the `Disposable` interface to manage the lifecycle of objects. Flag any listeners, UI components, or background processes that are created but not properly registered with a parent `Disposable` via `Disposer.register()`.
   - Flag the use of deprecated `ProjectComponent` or `ApplicationComponent`. Suggest using `services`, `listeners`, or `extension points` as recommended by the modern SDK.
