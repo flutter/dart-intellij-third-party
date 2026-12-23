@@ -905,6 +905,9 @@ object AnalyticsConstants {
   const val MECHANISM_TESTS = "tests"
   const val MECHANISM_REMOTE = "remote"
   const val MECHANISM_WEB = "web"
+
+  /** A rerun of a test run's failed tests ("Rerun Failed Tests"), which doesn't go through the test configuration. */
+  const val MECHANISM_TESTS_RERUN = "tests_rerun"
 }
 
 sealed class DataValue<T>(val name: String) {
