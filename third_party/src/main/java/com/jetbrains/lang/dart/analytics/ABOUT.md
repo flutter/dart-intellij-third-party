@@ -51,6 +51,20 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   process starts (new projects, analysis-server restarts, later DTD and child-process starts) and a
   pending consent prompt. Processes that already started (the analysis server, the project DTD)
   keep the suppressed environment they started with.
+- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`):
+  `type` is `debug_session` for the Debug executor and `run_session` for any other, and `id`
+  says what was started: `app`, `tests`, `remote` or `web` (reported from the run
+  configuration's `getState`), or `tests_rerun` for Rerun Failed Tests (from
+  `DartTestRerunner.execute`).
+  - A rerun has a run profile of its own, which doesn't go through the test configuration, so
+    it is reported separately: test sessions are `tests` plus `tests_rerun`. Like the others,
+    it is reported when it is launched, before its process starts, so a launch that then
+    fails still counts.
+  - A rerun from a test tab that was started with Debug isn't reported, because it doesn't
+    run: `DartRunner` has no case for a rerun's profile
+    (flutter/dart-intellij-third-party#962).
+  - A tab that a rerun produced reruns that rerun: its own Rerun button, and auto-test, each
+    report `tests_rerun` again, as they report `tests` again on a normal test tab.
 - The Dart project wizard reports one `project_wizard` event (`id=dart_create`) per project or
   module it sets up, from `DartModuleBuilder` (the New Project / New Module wizard and the
   WebStorm-style generator both go through its `setupProject`):
