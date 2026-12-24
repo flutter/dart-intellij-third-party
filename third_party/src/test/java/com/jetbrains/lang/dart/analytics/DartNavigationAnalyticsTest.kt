@@ -177,6 +177,49 @@ class DartNavigationAnalyticsTest : BasePlatformTestCase() {
     assertEmpty(events)
   }
 
+  fun testGoToTestReportsOneEventOnDartCode() {
+    myFixture.configureByText("source.dart", "class Source {}")
+    for (place in listOf("MainMenu", "EditorPopup", "KeyboardShortcut")) {
+      val events = record(GOTO_TEST, context(), place)
+      assertEquals(listOf(mapOf("id" to "GotoTest", "type" to "action", "place" to place)), events.map { it.data })
+      assertNavigationPayload(events.single(), "GotoTest", place)
+      assertSame(project, events.single().project)
+    }
+  }
+
+  fun testGoToTestReportsWhenTheElementIsInAnotherFile() {
+    // In an editor, PSI_ELEMENT is the resolved target of the reference under the caret.
+    val declaration = myFixture.addFileToProject("declaration.dart", "class Declared {}")
+    myFixture.configureByText("source.dart", "Declared? value;")
+    val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project)
+      .add(CommonDataKeys.PSI_FILE, myFixture.file).add(CommonDataKeys.EDITOR, myFixture.editor)
+      .add(CommonDataKeys.PSI_ELEMENT, declaration.firstChild).build()
+    val events = record(GOTO_TEST, context, "MainMenu")
+    assertEquals(listOf(mapOf("id" to "GotoTest", "type" to "action", "place" to "MainMenu")), events.map { it.data })
+    assertNavigationPayload(events.single(), "GotoTest", "MainMenu")
+  }
+
+  fun testGoToTestInNonDartEditorIsIgnored() {
+    val dart = myFixture.addFileToProject("declaration.dart", "class Declared {}")
+    myFixture.configureByText("source.txt", "not Dart")
+    assertEmpty(record(GOTO_TEST, context()))
+    val dartElements = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project)
+      .add(CommonDataKeys.PSI_FILE, dart).add(CommonDataKeys.PSI_ELEMENT, dart.firstChild)
+      .add(CommonDataKeys.EDITOR, myFixture.editor).build()
+    assertEmpty(record(GOTO_TEST, dartElements))
+  }
+
+  fun testGoToTestWithoutEditorIsIgnored() {
+    myFixture.configureByText("source.dart", "class Source {}")
+    val noEditor = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project)
+      .add(CommonDataKeys.PSI_FILE, myFixture.file).add(CommonDataKeys.PSI_ELEMENT, myFixture.file.firstChild).build()
+    assertEmpty(record(GOTO_TEST, noEditor))
+    assertEmpty(record(GOTO_TEST, SimpleDataContext.getProjectContext(project)))
+    assertEmpty(record(GOTO_TEST, DataContext.EMPTY_CONTEXT))
+    val noProject = SimpleDataContext.builder().add(CommonDataKeys.EDITOR, myFixture.editor).build()
+    assertEmpty(record(GOTO_TEST, noProject))
+  }
+
   fun testBeforeActionPerformedWithoutReadAccess() {
     myFixture.configureByText("source.dart", "class Source {}")
     val context = SimpleDataContext.builder()
@@ -187,7 +230,9 @@ class DartNavigationAnalyticsTest : BasePlatformTestCase() {
       .build()
     val events = ApplicationManager.getApplication().executeOnPooledThread<List<AnalyticsData>> {
       assertFalse(ApplicationManager.getApplication().isReadAccessAllowed)
-      record(ids.first(), context)
+      // The Dart listener itself, not the topic: the platform only publishes to the topic on the EDT, and its own
+      // listeners (the hint manager's, once it exists) assert that.
+      record(ids.first(), context, listener = DartNavigationActionListener())
     }.get()
     assertEquals(1, events.size)
   }
@@ -198,13 +243,23 @@ class DartNavigationAnalyticsTest : BasePlatformTestCase() {
     .add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.PSI_FILE, myFixture.file)
     .add(CommonDataKeys.EDITOR, myFixture.editor).build()
 
-  private fun record(id: String, context: DataContext, place: String = "EditorPopup"): List<AnalyticsData> {
+  private fun record(
+    id: String,
+    context: DataContext,
+    place: String = "EditorPopup",
+    listener: AnActionListener = listener(),
+  ): List<AnalyticsData> {
     val action = ActionManager.getInstance().getAction(id)
     assertNotNull("SDK action must be registered: $id", action)
     val events = mutableListOf<AnalyticsData>()
     Analytics.withReportObserver(events::add) {
-      listener().beforeActionPerformed(action, AnActionEvent.createEvent(action, context, null, place, ActionUiKind.NONE, null))
+      listener.beforeActionPerformed(action, AnActionEvent.createEvent(action, context, null, place, ActionUiKind.NONE, null))
     }
     return events
+  }
+
+  private companion object {
+    // The platform's Go to Test action; IdeActions has no constant for it.
+    const val GOTO_TEST = "GotoTest"
   }
 }

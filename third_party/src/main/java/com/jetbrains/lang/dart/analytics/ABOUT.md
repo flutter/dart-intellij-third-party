@@ -37,7 +37,7 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
 - `AnalyticsReporter`: delivery strategy chosen from the configuration.
 - `DataValue`, `StringValue`, `IntValue`, `BooleanValue`: typed event field descriptors.
 - `DartNavigationActionListener`: `AnActionListener` that reports goto-super,
-  goto-implementation, and type/method hierarchy actions in a Dart context.
+  goto-implementation, type/method hierarchy, and Go to Test actions in a Dart context.
 - `DartNavigationAnalytics`: enum of gutter-icon navigation events (`dart.gutter.*`).
 
 ## Invariants
@@ -207,6 +207,30 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     is nothing to send it through: it is discarded, or left in the project's bounded queue of
     unsent requests and sent only if a Dart Tooling Daemon connection starts later in the
     session.
+- Go to Test (Navigate | Test, or Test Subject in a test file) reports an action event with
+  `id=GotoTest`, from `DartNavigationActionListener`. It is the platform's action, so the id
+  and the place are the platform's; its targets come from `DartTestFinder` in
+  [testIntegration](../ide/testIntegration/ABOUT.md). Never a file name, a path or a test name.
+  - An event is one invocation of the action in an editor on a Dart file. Both directions
+    (a file to its test, a test to its subject) report the same id: the event doesn't say
+    which it was.
+  - It is reported before the action runs, so it counts whether or not anything was found,
+    and, when there are several targets, whether or not one was then chosen.
+  - It has its own context check: the editor's file is Dart, wherever the caret is. The action
+    works on that file and the element at the caret, not on the element that the editor's
+    context names (for a reference, its target, which may be in another file). With the caret
+    in a fragment injected into a Dart string (a regular expression, say), the platform hands
+    the action the injected fragment; the event is still reported (read from the 2026.1
+    platform, not run).
+  - Only Dart files. `DartTestFinder` takes any file as a source, so the action is also
+    enabled in other editors; those invocations aren't reported, and neither is one on Dart
+    embedded in an HTML file, where the editor's file is HTML (not tried). The action needs
+    an editor, so it isn't offered in the Project view (read from the 2026.1 platform, not
+    run).
+  - Any Dart file counts, so the events also come from Flutter projects.
+  - Related Symbol (`GotoRelated`) lists the same tests and subjects, through the platform's
+    `GotoTestRelatedProvider`. It is another action, and isn't counted (read from the 2026.1
+    platform, not run).
 - Events are delivered with `DartToolingDaemonService.sendRequest("UnifiedAnalytics.send")`.
   If the socket closes mid-send, the `WebSocketException` is caught and the event is dropped
   (never an IDE error).
