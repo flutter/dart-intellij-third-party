@@ -9,7 +9,7 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 - `DartStyleAction` - Reformat with Dart Style; when experimental LSP features are enabled, formats the host Dart file (or selection) and filtered `.dart` file/directory selections directly via `ReformatCodeProcessor` (routing through LSP formatting); formats via `DartAnalysisServerService.edit_format` in legacy mode.
 - `DartSortMembersAction` - Sort Members; applies `DartAnalysisServerService.edit_sortMembers` edits.
 - `DartFixAction` - experimental stub (empty bodies), not registered in `plugin.xml`.
-- `DartPubActionBase` (Kotlin) - abstract `AnAction, DumbAware` base that runs a `pub` command for a `pubspec.yaml` in the console; uses private `DartPubActionsService` coroutine scope. Pub actions report action analytics; the pub console's "Rerun Pub Command" button reports with the explicit id `RERUN_ACTION_ID` (`Dart.pub.rerun`).
+- `DartPubActionBase` (Kotlin) - abstract `AnAction, DumbAware` base that runs a `pub` command for a `pubspec.yaml` in the console; uses private `DartPubActionsService` coroutine scope. Pub actions report action analytics: on the click, or, for an action that asks first (`asksBeforeRunning()`: `DartPubBuildAction`, `DartPubCacheRepairAction`), once the command is about to run, so a cancelled dialog isn't counted (see [analytics](../../analytics/ABOUT.md)). The public `performPubAction` reports nothing (the project wizard's `pub get`). The pub console's "Rerun Pub Command" button reports with the explicit id `RERUN_ACTION_ID` (`Dart.pub.rerun`).
 - `DartPubGetAction`, `DartPubUpgradeAction`, `DartPubOutdatedAction`, `DartPubCacheRepairAction` - `pub get` / `upgrade` / `outdated` / `cache repair` (repair asks for confirmation).
 - `DartPubBuildAction` + `DartPubBuildDialog` (`.java`/`.form`) - runs `pub global run webdev build --output=<in>:<out>` after a folder dialog.
 - `CreateDartFileAction` - extends `CreateFileFromTemplateAction` for new Dart files; reports its action analytics event (`Dart.NewDartFile`) once the file is created, not when the dialog opens.
@@ -29,4 +29,4 @@ Dart IDE actions (Pub commands, Reformat with Dart Style, Sort Members, Create D
 - Shows editor notification banners.
 
 ## Verification
-- Unit tests under `third_party/src/test/java/com/jetbrains/lang/dart/ide/actions/` (`ActionUpdateThreadTest`, `DartStyleActionTest`, `DartPubspecBannerAnalyticsTest`, `CreateDartFileActionTest`); verify manually via the Pub banner/actions on a `pubspec.yaml` and Code > Reformat Code with 'dart format' / Sort Members.
+- Unit tests under `third_party/src/test/java/com/jetbrains/lang/dart/ide/actions/` (`ActionUpdateThreadTest`, `DartStyleActionTest`, `DartPubspecBannerAnalyticsTest`, `DartPubActionAnalyticsTest`, `CreateDartFileActionTest`); verify manually via the Pub banner/actions on a `pubspec.yaml` and Code > Reformat Code with 'dart format' / Sort Members.
