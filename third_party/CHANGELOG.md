@@ -18,6 +18,7 @@
 - Avoid `NoClassDefFoundError` for `XLineBreakpointTypeBase` on IntelliJ IDEA 2026.3+ by declaring required `platform`, `lang`, and `xdebugger` module dependencies in `plugin.xml` (fixes #885) (#890)
 - Avoid `ClassNotFoundException` in `DartSdkUpdateChecker` on IntelliJ IDEA 2026.3+ by using a plugin-owned `Dart SDK Update` notification group instead of internal `UpdateChecker` (fixes #902) (#891)
 - Experimental LSP formatting uses the Dart IDE line length when `analysis_options.yaml` does not set `formatter.page_width` (#918)
+- Restoring alphabetical sorting in the LSP Structure view (fixes #908) (#972)
 
 ## 512.0.0
 

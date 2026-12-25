@@ -113,3 +113,5 @@ Here are the details of the changes made by the patch script:
 20. **Make `Lsp4jClient.showMessageRequest` Open (`#657` / `IJPL-265166` / `IJPL-265167`, `patch.py` step `#22`)**:
    - Remove `final` modifier from `showMessageRequest(params: ShowMessageRequestParams)` in `Lsp4jClient.kt` so `DartLsp4jClient` can present modal dialogs when a modal dialog/progress is active (`IJPL-265166`) and always complete the returned `CompletableFuture` on notification expiry/dismissal, empty actions, or project disposal (`IJPL-265167`).
    - Remove this patch (and the `DartLsp4jClient.showMessageRequest` override) once the `intellij-community` sync source / minimum supported IDE version includes fixes for both `IJPL-265166` and `IJPL-265167`.
+21. **Alphabetical Sorting in `LspStructureViewModel` (`#908` / `IJPL-266048`, `patch.py` step `#23`)**:
+   - Override `getSorters()` in `LspStructureViewModel` (`LspStructureViewFactory.kt`) to return `arrayOf(Sorter.ALPHA_SORTER)`, restoring the *Sort Alphabetically* action in the LSP Structure view. Remove this patch once `IJPL-266048` is fixed in the `intellij-community` sync source.
