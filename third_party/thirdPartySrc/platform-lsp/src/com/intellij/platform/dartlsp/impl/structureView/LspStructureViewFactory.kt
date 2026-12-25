@@ -57,6 +57,7 @@ private class LspStructureViewModel(
   override fun isValid(): Boolean = psiFile.manager.modificationTracker.modificationCount == lastPsiModificationCount && super.isValid()
 
   private fun initRoot() {
+    // Dart patch (IJPL-265852): defer symbol loading off the EDT; drop once fixed in the intellij-community sync source.
     root = LspStructureViewRoot(support, psiFile)
   }
 
@@ -100,6 +101,9 @@ private class LspStructureViewRoot(
   private val support: LspStructureViewSupport,
   private val psiFile: PsiFile,
 ) : StructureViewTreeElement {
+  // Dart patch (IJPL-265852): lazily load and cache documentSymbols off the EDT so
+  // LspStructureViewModel.<init> and EDT callers do not block or freeze an empty list.
+  // Drop once IJPL-265852 is fixed in the intellij-community sync source.
   @Volatile
   private var cachedChildren: Array<LspDocumentSymbolTreeElement>? = null
 
