@@ -78,10 +78,6 @@ public final class DartPresentableUtil {
     return firstChild != null && "{".equals(firstChild.getText());
   }
 
-  public static String getPresentableNormalFormalParameter(DartNormalFormalParameter parameter, DartGenericSpecialization specialization) {
-    return getPresentableNormalFormalParameter(parameter, specialization, false, false, false);
-  }
-
   public static String getPresentableNormalFormalParameter(DartNormalFormalParameter parameter,
                                                            DartGenericSpecialization specialization,
                                                            final boolean functionalStyleSignature,
