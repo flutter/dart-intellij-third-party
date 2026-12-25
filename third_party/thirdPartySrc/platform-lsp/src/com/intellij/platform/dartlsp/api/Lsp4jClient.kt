@@ -51,7 +51,9 @@ open class Lsp4jClient(private val serverNotificationsHandler: LspServerNotifica
   override fun telemetryEvent(`object`: Any): Unit =
     serverNotificationsHandler.telemetryEvent(`object`)
 
-  // Dart patch: make publishDiagnostics open for DartLsp4jClient (https://github.com/flutter/flutter-intellij/issues/9239)
+  // Dart patch (IJPL-265850): make publishDiagnostics open for DartLsp4jClient
+  // (https://github.com/flutter/flutter-intellij/issues/9239).
+  // Remove once IJPL-265850 is resolved in the intellij-community sync source / minimum supported IDE version.
   override fun publishDiagnostics(params: PublishDiagnosticsParams): Unit =
     serverNotificationsHandler.publishDiagnostics(params)
 
