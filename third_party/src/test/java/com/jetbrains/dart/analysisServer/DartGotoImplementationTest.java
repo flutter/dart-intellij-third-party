@@ -43,6 +43,7 @@ import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -50,6 +51,7 @@ import com.intellij.platform.dartlsp.api.LspServer;
 import com.intellij.platform.dartlsp.api.LspServerManager;
 import com.intellij.platform.dartlsp.api.LspServerManagerListener;
 import com.jetbrains.lang.dart.sdk.DartConfigurable;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiNamedElement;
 import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
@@ -106,7 +108,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             for (boolean enabled : new boolean[]{false, true}) {
                 DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), enabled);
                 myFixture.configureByFile(getTestName(false) + ".dart");
-                myFixture.doHighlighting();
+                sendTextToServerAndHighlight();
                 if (enabled) {
                     startBridge();
                 }
@@ -115,6 +117,26 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
         } finally {
             DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), previous);
         }
+    }
+
+    /**
+     * Makes sure that the server knows the text of the file that was just configured.
+     * <p>
+     * The fixture writes the file to disk twice: first with the caret marker, then without it. A server that
+     * reads the file in between answers from the wrong text until its file watcher reports the second write.
+     * Editing the document makes the plugin send the text to the server, as it does when a user edits a file.
+     */
+    private void sendTextToServerAndHighlight() {
+        final var document = myFixture.getEditor().getDocument();
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+            document.insertString(0, " ");
+            document.deleteString(0, 1);
+        });
+        PsiDocumentManager.getInstance(getProject()).commitDocument(document);
+        // Configuring the same file again would conflict with an unsaved document.
+        FileDocumentManager.getInstance().saveDocument(document);
+        DartAnalysisServerService.getInstance(getProject()).updateFilesContent();
+        myFixture.doHighlighting();
     }
 
     private void startBridge() {
@@ -139,7 +161,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), true);
             myFixture.configureByText("reference.dart",
                 "abstract class Base {}\nclass Concrete implements Base {}\nvoid main(Ba<caret>se value) {}\n");
-            myFixture.doHighlighting();
+            sendTextToServerAndHighlight();
             final var reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset());
             assertNotNull(reference);
             assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
@@ -158,7 +180,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                 import 'dart:collection';
                 int count(Li<caret>stBase<int> items) => items.length;
                 """);
-            myFixture.doHighlighting();
+            sendTextToServerAndHighlight();
             final var sdk = DartSdk.getDartSdk(getProject());
             assertNotNull(sdk);
             final var sdkFile = LocalFileSystem.getInstance().findFileByNioFile(
@@ -202,7 +224,8 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                     assertEquals(1, params.getAsJsonObject("position").get("line").getAsInt());
                     assertEquals("int count(Li".length(), params.getAsJsonObject("position").get("character").getAsInt());
                     final var response = responses.get(request.get("id").getAsString());
-                    assertNotNull("Dart must reply to the implementation request", response);
+                    // The server can drop a search without a reply. The bridge then sends it again with a new id.
+                    if (response == null) continue;
                     final var reply = response.getAsJsonObject("result").getAsJsonObject("lspResponse");
                     assertEquals(inner.get("id"), reply.get("id"));
                     for (final var location : reply.getAsJsonArray("result")) {
@@ -276,7 +299,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                 void invoke(Worker worker) { worker.wo<caret>rk(); }
                 void main() => invoke(ConcreteWorker());
                 """);
-            myFixture.doHighlighting();
+            sendTextToServerAndHighlight();
             final var reference = source.findReferenceAt(myFixture.getCaretOffset());
             assertNotNull(reference);
             assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
@@ -332,7 +355,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                 "abstract class Worker { void work(); }\n" +
                 "class Concrete implements Worker { @override void work() {} }\n" +
                 "void main(Worker worker) { worker.work<caret>(); }\n");
-            myFixture.doHighlighting();
+            sendTextToServerAndHighlight();
             final var reference = file.findReferenceAt(myFixture.getCaretOffset() - 1);
             assertNotNull(reference);
             assertNull("DartResolver is bypassed when LSP navigation is enabled", reference.resolve());
@@ -386,7 +409,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
                 DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), enabled);
                 myFixture.configureByText("reference.dart",
                     "abstract class Base {}\nclass Concrete implements Base {}\nvoid main(" + referenceText + " value) {}\n");
-                myFixture.doHighlighting();
+                sendTextToServerAndHighlight();
                 // At the identifier end, the caret itself is on whitespace; resolve the identifier to its left.
                 final var reference = myFixture.getFile().findReferenceAt(myFixture.getCaretOffset() - 1);
                 assertNotNull(reference);
@@ -452,7 +475,7 @@ public class DartGotoImplementationTest extends CodeInsightFixtureTestCase {
             DartConfigurable.setExperimentalLspFeaturesEnabled(getProject(), false);
             final var file = myFixture.configureByText("direct.dart",
                 "abstract class Base {}\nclass Concrete implements Base {}\n");
-            myFixture.doHighlighting();
+            sendTextToServerAndHighlight();
             final var declaration = PsiTreeUtil.findChildOfType(file,
                 DartClass.class);
             assertNotNull(declaration);

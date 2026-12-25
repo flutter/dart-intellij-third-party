@@ -1680,7 +1680,13 @@ public final class DartAnalysisServerService implements Disposable {
 
       @Override
       public void onError(final RequestError error) {
-        logError("edit_getFixes()", fileUri, error);
+        if (RequestErrorCode.GET_FIXES_INVALID_FILE.equals(error.getCode())) {
+          // The server does not analyze any file while it rebuilds its analysis contexts, so this is not a bug in the plugin.
+          LOG.info(getShortErrorMessage("edit_getFixes()", fileUri, error));
+        }
+        else {
+          logError("edit_getFixes()", fileUri, error);
+        }
         latch.countDown();
       }
     });
