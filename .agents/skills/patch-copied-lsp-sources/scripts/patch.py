@@ -1336,7 +1336,8 @@ internal class LspMoveEventDataFallback : MoveFileHandler() {
             f.write(refactoring_listener_content)
 
     # 17h. Write or patch LspWillRenameFilesHandler.kt (backported from IJPL-249183 / 752ad55221cc
-    # with 10s timeout and 253-262 RefactoringEventData compatibility)
+    # with 10s timeout and 253-262 RefactoringEventData compatibility). It also reads the "Search for references"
+    # checkboxes of the Rename and Move dialogs, which upstream ignores (IJPL-265829).
     will_rename_handler_path = os.path.join(
         base_dir,
         "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/features/workspaceFileOperations/LspWillRenameFilesHandler.kt"
@@ -1366,6 +1367,7 @@ import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiFileSystemItem
+import com.intellij.refactoring.RefactoringSettings
 import com.intellij.refactoring.listeners.RefactoringEventData
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.concurrency.annotations.RequiresEdt
@@ -1570,9 +1572,19 @@ internal object LspWillRenameFilesHandler {
     }) ?: return emptyList()
     return renames.mapNotNull { (element, newName) ->
       if (element !is PsiFileSystemItem || !element.isValid || element.name == newName) return@mapNotNull null
+      if (!isSearchForReferencesOnRenameEnabled(element)) return@mapNotNull null
       val parentDir = element.parent as? PsiDirectory ?: return@mapNotNull null
       createPlannedRename(element, parentDir, newName)
     }
+  }
+
+  // Dart patch (IJPL-265829): the Rename and Move dialogs store their "Search for references" checkbox in RefactoringSettings
+  // before the refactoring starts. The edits from the servers are updates of such references, so the checkbox decides about them
+  // as well.
+  private fun isSearchForReferencesOnRenameEnabled(element: PsiFileSystemItem): Boolean {
+    val settings = RefactoringSettings.getInstance()
+    return if (element is PsiDirectory) settings.RENAME_SEARCH_FOR_REFERENCES_FOR_DIRECTORY
+    else settings.RENAME_SEARCH_FOR_REFERENCES_FOR_FILE
   }
 
   private fun getPlannedRenamesFromMoveRefactoring(
@@ -1580,6 +1592,8 @@ internal object LspWillRenameFilesHandler {
     beforeData: RefactoringEventData,
     targetElementKey: Key<PsiElement>?,
   ): List<LspPlannedRename> {
+    // Dart patch: see isSearchForReferencesOnRenameEnabled. The Move dialog has one checkbox for files and directories.
+    if (!RefactoringSettings.getInstance().MOVE_SEARCH_FOR_REFERENCES_FOR_FILE) return emptyList()
     val elements = beforeData.getUserData(RefactoringEventData.PSI_ELEMENT_ARRAY_KEY) ?: return emptyList()
     val targetDir = (if (targetElementKey != null) {
       beforeData.getUserData(targetElementKey) as? PsiDirectory
