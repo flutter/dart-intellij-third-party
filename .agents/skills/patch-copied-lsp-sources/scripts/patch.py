@@ -1750,6 +1750,30 @@ private class LspRenameTargetFile(
         elif new_show_msg_req not in lsp4j_client_content:
             raise RuntimeError("Step #22: expected showMessageRequest declaration in Lsp4jClient.kt")
 
+    # 23. Restore alphabetical sorting in LspStructureViewModel (#908 / IJPL-266048).
+    # Remove once IJPL-266048 is fixed in the intellij-community sync source.
+    if os.path.exists(structure_view_factory_path):
+        with open(structure_view_factory_path, "r", encoding="utf-8") as f:
+            factory_content = f.read()
+        if "override fun getSorters()" not in factory_content:
+            sorter_import = "import com.intellij.ide.util.treeView.smartTree.Sorter"
+            import_anchor = "import com.intellij.ide.structureView.TreeBasedStructureViewBuilder\n"
+            get_root_anchor = "  override fun getRoot(): StructureViewTreeElement = root\n"
+            get_sorters_block = (
+                "  // Dart patch: restore alphabetical sorting in LSP Structure view (#908 / IJPL-266048).\n"
+                "  // Remove once IJPL-266048 is fixed in the intellij-community sync source.\n"
+                "  override fun getSorters(): Array<Sorter> = arrayOf(Sorter.ALPHA_SORTER)\n"
+            )
+            if sorter_import not in factory_content:
+                if import_anchor not in factory_content:
+                    raise RuntimeError("Step #23: expected TreeBasedStructureViewBuilder import in LspStructureViewFactory.kt")
+                factory_content = factory_content.replace(import_anchor, f"{import_anchor}{sorter_import}\n", 1)
+            if get_root_anchor not in factory_content:
+                raise RuntimeError("Step #23: expected getRoot() declaration in LspStructureViewFactory.kt")
+            factory_content = factory_content.replace(get_root_anchor, f"{get_root_anchor}\n{get_sorters_block}", 1)
+            with open(structure_view_factory_path, "w", encoding="utf-8") as f:
+                f.write(factory_content)
+
     print("Patch applied successfully!")
 
 def apply_implementation_navigation_backport(base_dir):

@@ -6,6 +6,7 @@ import com.intellij.ide.structureView.StructureViewModel
 import com.intellij.ide.structureView.StructureViewTreeElement
 import com.intellij.ide.structureView.TextEditorBasedStructureViewModel
 import com.intellij.ide.structureView.TreeBasedStructureViewBuilder
+import com.intellij.ide.util.treeView.smartTree.Sorter
 import com.intellij.injected.editor.VirtualFileWindow
 import com.intellij.lang.PsiStructureViewFactory
 import com.intellij.navigation.ColoredItemPresentation
@@ -53,6 +54,10 @@ private class LspStructureViewModel(
   }
 
   override fun getRoot(): StructureViewTreeElement = root
+
+  // Dart patch: restore alphabetical sorting in LSP Structure view (#908 / IJPL-266048).
+  // Remove once IJPL-266048 is fixed in the intellij-community sync source.
+  override fun getSorters(): Array<Sorter> = arrayOf(Sorter.ALPHA_SORTER)
 
   override fun isValid(): Boolean = psiFile.manager.modificationTracker.modificationCount == lastPsiModificationCount && super.isValid()
 
