@@ -5,6 +5,8 @@
  */
 package com.jetbrains.lang.dart.lsp
 
+import com.intellij.execution.ExecutionException
+import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.notification.NotificationGroupManager
@@ -12,13 +14,21 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ApplicationNamesInfo
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.editor.colors.TextAttributesKey
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.BaseProjectDirectories.Companion.getBaseDirectories
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Computable
 import com.intellij.openapi.util.NlsSafe
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -88,20 +98,29 @@ import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpSupport
 import com.intellij.platform.dartlsp.api.customization.LspTypeHierarchySupport
 import com.intellij.platform.dartlsp.api.customization.LspWorkspaceSymbolDisabled
 import com.intellij.psi.PsiFile
+import com.intellij.util.execution.ParametersListUtil
 import com.intellij.util.io.URLUtil
 import com.jetbrains.lang.dart.DartBundle
 import com.jetbrains.lang.dart.DartFileType
+import com.jetbrains.lang.dart.analytics.Analytics
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.highlight.DartSyntaxHighlighterColors
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
 import com.jetbrains.lang.dart.logging.PluginLogger
 import com.jetbrains.lang.dart.sdk.DartConfigurable
+import com.jetbrains.lang.dart.sdk.DartSdk
+import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
+import com.jetbrains.lang.dart.sdk.DartSdkUtil
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeActionCapabilities
 import org.eclipse.lsp4j.CodeActionKind
+import org.eclipse.lsp4j.CodeActionKindCapabilities
+import org.eclipse.lsp4j.CodeActionLiteralSupportCapabilities
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.ConfigurationItem
+import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.MessageActionItem
 import org.eclipse.lsp4j.MessageType
@@ -111,9 +130,11 @@ import org.eclipse.lsp4j.SemanticTokenModifiers
 import org.eclipse.lsp4j.SemanticTokenTypes
 import org.eclipse.lsp4j.ShowMessageRequestParams
 import org.eclipse.lsp4j.TextDocumentClientCapabilities
+import java.io.File
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
+import java.util.MissingResourceException
 import java.util.concurrent.CompletableFuture
 import javax.swing.Icon
 
@@ -144,12 +165,42 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
         }
     }
 
+    override fun createInitializeParams(): InitializeParams =
+        super.createInitializeParams().also { populateRequiredInitializeParams(it, roots.asList()) }
+
+    internal fun populateRequiredInitializeParams(params: InitializeParams, workspaceRoots: List<VirtualFile>) {
+        // dart language-server validates LSP InitializeParams strictly and rejects `initialize`
+        // with -32602 when `processId` or `rootUri` is omitted/undefined (LSP4J omits null fields).
+        if (params.processId == null) {
+            params.processId = ProcessHandle.current().pid().toInt()
+        }
+        // LspServerDescriptor only populates `rootUri` when `roots.size == 1`, so multi-root (or empty-root)
+        // projects need an explicit `rootUri` while `workspaceFolders` carries all workspace roots.
+        @Suppress("DEPRECATION")
+        if (params.rootUri == null) {
+            val firstRoot = workspaceRoots.firstOrNull()
+            if (firstRoot != null) {
+                params.rootUri = getFileUri(firstRoot)
+                params.rootPath = getFilePath(firstRoot)
+            } else {
+                params.rootUri = ""
+            }
+        }
+    }
+
     override val clientCapabilities: ClientCapabilities
         get() = super.clientCapabilities.apply {
             val td = textDocument ?: TextDocumentClientCapabilities().also { textDocument = it }
             val pd = td.publishDiagnostics ?: PublishDiagnosticsCapabilities().also { td.publishDiagnostics = it }
             pd.relatedInformation = true
             pd.codeDescriptionSupport = true
+            val ca = td.codeAction ?: CodeActionCapabilities().also { td.codeAction = it }
+            val literalSupport = ca.codeActionLiteralSupport
+                ?: CodeActionLiteralSupportCapabilities().also { ca.codeActionLiteralSupport = it }
+            val mergedKinds = LinkedHashSet(literalSupport.codeActionKind?.valueSet.orEmpty()).apply {
+                addAll(DART_CODE_ACTION_KINDS)
+            }
+            literalSupport.codeActionKind = CodeActionKindCapabilities(mergedKinds.toList())
             experimental = mapOf(
                 "closingLabels" to emptyMap<String, Any>(),
                 "supportsWindowShowMessageRequest" to true,
@@ -310,6 +361,98 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
                 DartLspRenameSupport
             } else {
                 LspRenameDisabled
+            }
+    }
+
+    companion object {
+        private val DART_CODE_ACTION_KINDS = listOf(
+            CodeActionKind.Empty,
+            CodeActionKind.QuickFix,
+            CodeActionKind.Refactor,
+            CodeActionKind.RefactorExtract,
+            CodeActionKind.RefactorInline,
+            CodeActionKind.RefactorRewrite,
+            CodeActionKind.Source,
+            CodeActionKind.SourceOrganizeImports,
+            CodeActionKind.SourceFixAll,
+            "source.sortMembers",
+        )
+
+        /**
+         * Collects local content roots of Dart-enabled modules (mirroring `DartServerRootsHandler`),
+         * falling back to [Project.getBaseDirectories] when no local Dart module roots exist.
+         */
+        internal fun computeRoots(project: Project): Array<VirtualFile> =
+            ApplicationManager.getApplication().runReadAction(Computable {
+                if (project.isDisposed) return@Computable emptyArray()
+                val dartRoots = LinkedHashSet<VirtualFile>()
+                for (module in DartSdkLibUtil.getModulesWithDartSdkEnabled(project)) {
+                    ProgressManager.checkCanceled()
+                    if (module.isDisposed) continue
+                    for (contentEntry in ModuleRootManager.getInstance(module).contentEntries) {
+                        ProgressManager.checkCanceled()
+                        val file = contentEntry.file
+                        if (file != null && file.isInLocalFileSystem) {
+                            dartRoots.add(file)
+                        }
+                    }
+                }
+                if (dartRoots.isNotEmpty()) {
+                    dartRoots.toTypedArray()
+                } else {
+                    project.getBaseDirectories().toTypedArray()
+                }
+            })
+
+        /**
+         * Builds the command line to launch `dart language-server --protocol=lsp` directly over stdio,
+         * mirroring the legacy launch flags and propagating `DASH__*` analytics environment variables.
+         */
+        @Throws(ExecutionException::class)
+        internal fun createFullLspCommandLine(
+            sdk: DartSdk,
+            suppressAnalytics: Boolean,
+            workDirectory: String? = null,
+        ): GeneralCommandLine {
+            val runtimePath = resolveDartExecutable(sdk)
+            val clientId = ApplicationNamesInfo.getInstance().fullProductName.replace(' ', '-')
+            val clientVersion = ApplicationInfo.getInstance().apiVersion
+            val commandLine = GeneralCommandLine(runtimePath).apply {
+                addParameters(ParametersListUtil.parse(readRegistryString("dart.server.vm.options")))
+                addParameter("language-server")
+                addParameter("--protocol=lsp")
+                addParameter("--client-id=$clientId")
+                addParameter("--client-version=$clientVersion")
+                if (suppressAnalytics) {
+                    addParameter("--suppress-analytics")
+                }
+                addParameters(ParametersListUtil.parse(readRegistryString("dart.server.additional.arguments")))
+                if (!workDirectory.isNullOrEmpty()) {
+                    withWorkDirectory(workDirectory)
+                }
+            }
+            Analytics.updateEnvironment(commandLine)
+            return commandLine
+        }
+
+        @Throws(ExecutionException::class)
+        private fun resolveDartExecutable(sdk: DartSdk): String {
+            val runtimePath = FileUtil.toSystemDependentName(DartSdkUtil.getDartExePath(sdk))
+            val runtimeFile = File(runtimePath)
+            if (!runtimeFile.exists()) {
+                throw ExecutionException(DartBundle.message("dart.vm.file.does.not.exist.at.0", runtimePath))
+            }
+            if (!runtimeFile.canExecute()) {
+                throw ExecutionException(DartBundle.message("dart.vm.file.is.not.executable.at.0", runtimePath))
+            }
+            return runtimePath
+        }
+
+        private fun readRegistryString(key: String): String =
+            try {
+                Registry.stringValue(key)
+            } catch (_: MissingResourceException) {
+                ""
             }
     }
 }

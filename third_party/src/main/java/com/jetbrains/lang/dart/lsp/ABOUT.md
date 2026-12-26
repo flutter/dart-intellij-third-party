@@ -1,4 +1,4 @@
-<!--* freshness: { reviewed: '2026-12-15' } *-->
+<!--* freshness: { reviewed: '2026-12-23' } *-->
 # lsp
 
 ## Overview
@@ -12,8 +12,10 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
 - `DartBridgeLspServer`: the bridge `DartLanguageServer`. Its KDoc describes the request flow.
 - `DartBridgeLspServerManager`: project service that opens the loopback `ServerSocket` and runs the bridge.
 - `DartLspServerDescriptor`: `ProjectWideLspServerDescriptor` ("Dart (Bridge)") that returns
-  `LspCommunicationChannel.Socket(port, startProcess = false)`, advertises
-  `experimental.supportsWindowShowMessageRequest` and `initializationOptions.allowOpenUri`, and defines
+  `LspCommunicationChannel.Socket(port, startProcess = false)`, populates `processId` and `rootUri`/`rootPath`
+  in `createInitializeParams()`, advertises Dart's `codeActionKind.valueSet`,
+  `experimental.supportsWindowShowMessageRequest`, and `initializationOptions.allowOpenUri`, provides
+  pre-switchover `createFullLspCommandLine` and `computeRoots` helpers, and defines
   `DartLspCodeActionsSupport` (excludes `source` / `source.*` code actions from `Alt+Enter` intentions),
   `DartLspCompletionSupport`, `DartLspSemanticTokensSupport`, and `DartLsp4jClient` (which handles
   `publishDiagnostics`, `publishClosingLabels`, modal-safe `window/showMessageRequest`, and `dart/openUri`).
@@ -29,7 +31,8 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   `dart` section sent to the server and requests another pull when the settings change.
 - `DartLspWorkspaceConfiguration`: builds the `dart` section with `inlayHints` and the IDE's Dart
   `lineLength`. It omits a negative margin so Dart can use its own default. A valid
-  `formatter.page_width` in `analysis_options.yaml` still takes precedence.
+  `formatter.page_width` in `analysis_options.yaml` still takes precedence. Also provides the
+  `excludedFolders` helper (sorted system-dependent paths) for `dart.analysisExcludedFolders`.
 - `DartLspInlayHintsConfiguration`: maps Dart inlay-hint checkboxes to the `inlayHints` object.
 - `DartLspCodeStyleListener.kt`: defines the application and project listeners that check each open
   project's effective Dart margin when code style changes. A project-bus event may not reach the
