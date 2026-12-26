@@ -58,6 +58,10 @@ preview). File and directory renames and moves use the platform LSP
 - The LSP file/directory rename and move path (`LspWillRenameFilesHandler`) runs
   for all users (not gated on experimental LSP features); legacy DAS
   `MoveFileRefactoring` / `DartServerMoveDartFileHandler` have been removed.
+- *Search for references* in IntelliJ's Rename and Move dialogs decides whether
+  that path updates the imports. It takes the place of the server's
+  `dart.updateImportsOnRename`, which has no effect over LSP-over-Legacy, so
+  the plugin has no setting of its own for it.
 - The LSP extract/inline path runs only when
   `DartConfigurable.isLspCodeActionsEnabled(project)` is true and a Dart SDK
   is configured.

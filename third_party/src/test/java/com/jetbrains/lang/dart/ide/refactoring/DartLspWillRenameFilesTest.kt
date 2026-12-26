@@ -32,7 +32,9 @@ import com.intellij.platform.dartlsp.impl.features.workspaceFileOperations.LspWi
 import com.intellij.platform.dartlsp.impl.platformListeners.MOVE_REFACTORING_ID
 import com.intellij.platform.dartlsp.impl.platformListeners.RENAME_REFACTORING_ID
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
+import com.intellij.refactoring.RefactoringSettings
 import com.intellij.refactoring.listeners.RefactoringEventData
 import com.intellij.refactoring.move.moveFilesOrDirectories.MoveFilesOrDirectoriesProcessor
 import com.intellij.refactoring.rename.RenameProcessor
@@ -54,6 +56,7 @@ import org.eclipse.lsp4j.FileOperationPatternKind
 import org.eclipse.lsp4j.FileOperationPatternOptions
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.reflect.KMutableProperty1
 
 class DartLspWillRenameFilesTest : DartCodeInsightFixtureTestCase() {
 
@@ -480,6 +483,65 @@ class DartLspWillRenameFilesTest : DartCodeInsightFixtureTestCase() {
 
         val movedDoc = checkNotNull(FileDocumentManager.getInstance().getDocument(movedPsiFile.virtualFile))
         assertEquals("import 'src/bar.dart';\n", movedDoc.text)
+    }
+
+    fun testRenameDartFileWithoutSearchForReferencesKeepsImports() {
+        val dartFile = myFixture.addFileToProject("lib/old_name.dart", "class Foo {}")
+        val mainFile = myFixture.addFileToProject("lib/main.dart", "import 'old_name.dart';\n")
+        startBridgeAndAwaitRunning()
+
+        withoutSearchForReferences(RefactoringSettings::RENAME_SEARCH_FOR_REFERENCES_FOR_FILE) {
+            RenameProcessor(project, dartFile, "new_name.dart", false, false).run()
+        }
+
+        assertEquals("new_name.dart", dartFile.virtualFile.name)
+        assertImportsKept(mainFile, "import 'old_name.dart';\n")
+    }
+
+    fun testRenameDirectoryWithoutSearchForReferencesKeepsImports() {
+        val childFile = myFixture.addFileToProject("lib/old_dir/foo.dart", "class Foo {}")
+        val mainFile = myFixture.addFileToProject("lib/main.dart", "import 'old_dir/foo.dart';\n")
+        val directory = checkNotNull(childFile.containingDirectory)
+        startBridgeAndAwaitRunning()
+
+        withoutSearchForReferences(RefactoringSettings::RENAME_SEARCH_FOR_REFERENCES_FOR_DIRECTORY) {
+            RenameProcessor(project, directory, "new_dir", false, false).run()
+        }
+
+        assertEquals("new_dir", directory.virtualFile.name)
+        assertImportsKept(mainFile, "import 'old_dir/foo.dart';\n")
+    }
+
+    fun testMoveWithoutSearchForReferencesKeepsImports() {
+        val movedFile = myFixture.addFileToProject("lib/src/foo.dart", "class Foo {}")
+        val mainFile = myFixture.addFileToProject("lib/main.dart", "import 'src/foo.dart';\n")
+        val libDir = checkNotNull(movedFile.containingDirectory?.parentDirectory)
+        startBridgeAndAwaitRunning()
+
+        withoutSearchForReferences(RefactoringSettings::MOVE_SEARCH_FOR_REFERENCES_FOR_FILE) {
+            // The Move dialog passes the state of its checkbox to the processor as well.
+            MoveFilesOrDirectoriesProcessor(project, arrayOf(movedFile), libDir, false, false, false, null, null).run()
+        }
+
+        assertEquals(libDir.virtualFile, movedFile.virtualFile.parent)
+        assertImportsKept(mainFile, "import 'src/foo.dart';\n")
+    }
+
+    private fun withoutSearchForReferences(option: KMutableProperty1<RefactoringSettings, Boolean>, action: () -> Unit) {
+        val settings = RefactoringSettings.getInstance()
+        val old = option.get(settings)
+        option.set(settings, false)
+        try {
+            action()
+        } finally {
+            option.set(settings, old)
+        }
+    }
+
+    private fun assertImportsKept(file: PsiFile, expectedText: String) {
+        assertEmpty(capturedWillRenameRequests)
+        val document = checkNotNull(FileDocumentManager.getInstance().getDocument(file.virtualFile))
+        assertEquals(expectedText, document.text)
     }
 
     private fun startBridgeAndAwaitRunning() {
