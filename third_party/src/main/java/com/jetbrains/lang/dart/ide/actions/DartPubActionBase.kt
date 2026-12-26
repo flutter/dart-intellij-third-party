@@ -83,14 +83,38 @@ abstract class DartPubActionBase : AnAction(), DumbAware {
 
   protected abstract fun calculatePubParameters(project: Project, pubspecYamlFile: VirtualFile): Array<String>?
 
+  /**
+   * Whether [calculatePubParameters] asks the user something first, so that the command may be cancelled. Such an
+   * action reports its analytics event once the command is about to run, not on the click.
+   */
+  protected open fun asksBeforeRunning(): Boolean = false
+
   override fun actionPerformed(e: AnActionEvent) {
     val (module, pubspecYamlFile) = getModuleAndPubspecYamlFile(e) ?: return
 
-    Analytics.report(AnalyticsData.forAction(this, e))
-    performPubAction(module, pubspecYamlFile, true)
+    // Read from the event before any dialog is shown.
+    val data = AnalyticsData.forAction(this, e)
+    if (asksBeforeRunning()) {
+      performPubAction(module, pubspecYamlFile, true) { Analytics.report(data) }
+    }
+    else {
+      Analytics.report(data)
+      performPubAction(module, pubspecYamlFile, true)
+    }
   }
 
+  /** Runs the command without reporting an analytics event. */
   fun performPubAction(module: Module, pubspecYamlFile: VirtualFile, allowModalDialogs: Boolean) {
+    performPubAction(module, pubspecYamlFile, allowModalDialogs) {}
+  }
+
+  /** @param beforeRun called once the checks and dialogs are passed and the command is about to run. */
+  private fun performPubAction(
+    module: Module,
+    pubspecYamlFile: VirtualFile,
+    allowModalDialogs: Boolean,
+    beforeRun: () -> Unit,
+  ) {
     var sdk = DartSdk.getDartSdk(module.project)
 
     if (sdk == null && allowModalDialogs) {
@@ -127,6 +151,8 @@ abstract class DartPubActionBase : AnAction(), DumbAware {
     val pubParameters = calculatePubParameters(module.project, pubspecYamlFile)
 
     if (pubParameters != null) {
+      beforeRun()
+
       val command = GeneralCommandLine().withWorkingDirectory(Path.of(pubspecYamlFile.parent.path))
       Analytics.updateEnvironment(command)
 

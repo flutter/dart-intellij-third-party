@@ -103,6 +103,23 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     3.4, which can't run the DTD; creations made while the analytics configuration was still
     resolving after the bounded wait, or had failed to resolve (it's retried a minute later,
     but the event isn't); and projects closed before the event could be sent.
+- The pub actions report action events with their registered ids, from `DartPubActionBase` in
+  [actions](../ide/actions/ABOUT.md). Never a package name, a path or the command's output.
+  - `Dart.pub.get`, `Dart.pub.upgrade` and `Dart.pub.outdated` are reported on the click, before
+    the Dart SDK is checked. So they are also reported when nothing runs: all three when the
+    SDK's `dart` executable is missing, and Get and Upgrade when no Dart SDK is set up (Outdated
+    is hidden then).
+  - `Dart.build` (Webdev Build) and `Dart.pub.cache.repair` ask first (the build's folders, a
+    confirmation), so they are reported once the command is about to run: a Dart SDK with its
+    `dart` executable is set up and the dialog was confirmed. For the build, `webdev` was also
+    activated, or its activation wasn't cancelled. A cancelled dialog reports nothing.
+  - Both used to be reported on the click, so their counts step down from the first plugin
+    version with this change: compare across it with care.
+  - "About to run" isn't "ran": the event doesn't say whether the process started or how it
+    ended. A command is skipped, without a message, when another pub command is already running
+    (one that started while the dialog was open, say); it is reported all the same.
+  - The `pub get` that the project wizard runs reports nothing here. The pub console's Rerun
+    button reports `Dart.pub.rerun`.
 - Uses of the plugin's templates report action events, from [template](../ide/template/ABOUT.md).
   Never a template's text, what was typed into it, or the code.
   - Live templates: `place=DartLiveTemplate` and `id=Dart.liveTemplate.<abbreviation>`, one of
