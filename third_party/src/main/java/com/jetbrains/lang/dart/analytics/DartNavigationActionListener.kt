@@ -17,9 +17,24 @@ import com.jetbrains.lang.dart.DartLanguage
 class DartNavigationActionListener : AnActionListener {
   override fun beforeActionPerformed(action: AnAction, event: AnActionEvent) {
     val id = event.actionManager.getId(action)
-    if (id !in actionIds || !ApplicationManager.getApplication().runReadAction(Computable { hasDartContext(event) })) return
+    if (id !in actionIds) return
+    val inDart = ApplicationManager.getApplication().runReadAction(Computable {
+      if (id == ACTION_GOTO_TEST) hasDartEditor(event) else hasDartContext(event)
+    })
+    if (!inDart) return
     // Capture the source context before navigation changes the selected editor.
     Analytics.report(AnalyticsData.forAction(id, event))
+  }
+
+  // Go to Test works on the editor's file and the element at the caret. PSI_ELEMENT is the resolved target of a
+  // reference under the caret, which may be in another file, so only the editor's file is checked.
+  private fun hasDartEditor(event: AnActionEvent): Boolean {
+    val project = event.project ?: return false
+    if (project.isDisposed) return false
+    val editor = event.getData(CommonDataKeys.EDITOR) ?: return false
+    if (editor.isDisposed || editor.project != project) return false
+    val file = PsiDocumentManager.getInstance(project).getPsiFile(editor.document) ?: return false
+    return file.isValid && file.language.isKindOf(DartLanguage.INSTANCE)
   }
 
   private fun hasDartContext(event: AnActionEvent): Boolean {
@@ -44,9 +59,13 @@ class DartNavigationActionListener : AnActionListener {
   }
 
   companion object {
+    // Go to Test (Navigate | Test, or Test Subject from a test). IdeActions has no constant for it.
+    private const val ACTION_GOTO_TEST = "GotoTest"
+
     private val actionIds = setOf(
       IdeActions.ACTION_GOTO_SUPER, IdeActions.ACTION_GOTO_IMPLEMENTATION,
-      IdeActions.ACTION_TYPE_HIERARCHY, IdeActions.ACTION_METHOD_HIERARCHY
+      IdeActions.ACTION_TYPE_HIERARCHY, IdeActions.ACTION_METHOD_HIERARCHY,
+      ACTION_GOTO_TEST
     )
   }
 }
