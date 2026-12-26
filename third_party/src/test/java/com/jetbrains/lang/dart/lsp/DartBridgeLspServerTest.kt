@@ -22,6 +22,7 @@ import com.google.gson.reflect.TypeToken
 import com.intellij.icons.AllIcons
 import com.intellij.ide.hierarchy.LanguageCallHierarchy
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.lang.parameterInfo.LanguageParameterInfo
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -38,7 +39,6 @@ import com.intellij.platform.dartlsp.api.LspServer
 import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.platform.dartlsp.api.customization.LspCallHierarchySupport
-import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpDisabled
 import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpSupport
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.psi.util.PsiTreeUtil
@@ -1528,7 +1528,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val experimentalNames = LspMethod.getExperimentalFeatures().mapNotNull { it.presentableName }
         assertTrue("Experimental features list should contain 'code actions'", experimentalNames.contains("code actions"))
         assertTrue("Experimental features list should contain 'errors and warnings'", experimentalNames.contains("errors and warnings"))
-        assertTrue("Experimental features list should contain 'signature help'", experimentalNames.contains("signature help"))
+        assertFalse("SIGNATURE_HELP should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.SIGNATURE_HELP))
         assertFalse("DOCUMENT_HIGHLIGHT should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.DOCUMENT_HIGHLIGHT))
         assertFalse("REANALYZE should not be experimental", LspMethod.getExperimentalFeatures().contains(LspMethod.REANALYZE))
         assertEquals(LspMethod.REANALYZE, LspMethod.fromMethod("dart/reanalyze"))
@@ -3838,7 +3838,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         assertNull(result)
     }
 
-    fun testDescriptorSignatureHelpCustomizer() {
+    fun testDescriptorSignatureHelpCustomizerAlwaysEnabled() {
         val properties = PropertiesComponent.getInstance(project)
         val descriptor = DartLspServerDescriptor(project)
         try {
@@ -3846,10 +3846,23 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
             assertTrue(descriptor.lspCustomization.signatureHelpCustomizer is LspSignatureHelpSupport)
 
             properties.setValue("dart.lsp.experimental.enabled", false, true)
-            assertSame(LspSignatureHelpDisabled, descriptor.lspCustomization.signatureHelpCustomizer)
+            assertTrue(descriptor.lspCustomization.signatureHelpCustomizer is LspSignatureHelpSupport)
         } finally {
             properties.unsetValue("dart.lsp.experimental.enabled")
         }
+    }
+
+    fun testParameterInfoHandlerResolvesToLsp() {
+        assertEmpty(
+            "Legacy Dart-specific parameterInfo handler should no longer be registered",
+            LanguageParameterInfo.INSTANCE.allForLanguage(DartLanguage.INSTANCE)
+        )
+        val handlerClassNames = LanguageParameterInfo.INSTANCE.allForLanguageOrAny(DartLanguage.INSTANCE)
+            .map { it.javaClass.name }
+        assertTrue(
+            "Expected LspParameterInfoHandler for Dart, got: $handlerClassNames",
+            handlerClassNames.contains("com.intellij.platform.dartlsp.impl.features.parameterInfo.LspParameterInfoHandler")
+        )
     }
 
     fun testDescriptorCallHierarchyCustomizerAlwaysEnabled() {
