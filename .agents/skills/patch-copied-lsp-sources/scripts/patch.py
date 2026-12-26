@@ -487,7 +487,8 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             f.write(server_content)
 
     # 12. Make LspStructureViewFactory public so DartStructureViewFactory (Java) can delegate to it,
-    # and load/cache documentSymbols in LspStructureViewRoot.getChildren() off the EDT.
+    # and lazily load/cache documentSymbols in LspStructureViewRoot.getChildren() off the EDT (#655 / IJPL-265852).
+    # Drop the lazy off-EDT loading patch once IJPL-265852 is fixed in the intellij-community sync source.
     structure_view_factory_path = os.path.join(base_dir, "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/structureView/LspStructureViewFactory.kt")
     if os.path.exists(structure_view_factory_path):
         with open(structure_view_factory_path, "r", encoding="utf-8") as f:
@@ -503,8 +504,9 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             "class LspStructureViewFactory"
         )
         factory_content = factory_content.replace(
-            "root = LspStructureViewRoot(support, psiFile, support.getDocumentSymbols())",
-            "root = LspStructureViewRoot(support, psiFile)"
+            "    root = LspStructureViewRoot(support, psiFile, support.getDocumentSymbols())",
+            "    // Dart patch (IJPL-265852): defer symbol loading off the EDT; drop once fixed in the intellij-community sync source.\n"
+            "    root = LspStructureViewRoot(support, psiFile)"
         )
         old_root_block = """private class LspStructureViewRoot(
   private val support: LspStructureViewSupport,
@@ -520,6 +522,9 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
   private val support: LspStructureViewSupport,
   private val psiFile: PsiFile,
 ) : StructureViewTreeElement {
+  // Dart patch (IJPL-265852): lazily load and cache documentSymbols off the EDT so
+  // LspStructureViewModel.<init> and EDT callers do not block or freeze an empty list.
+  // Drop once IJPL-265852 is fixed in the intellij-community sync source.
   @Volatile
   private var cachedChildren: Array<LspDocumentSymbolTreeElement>? = null
 
@@ -554,8 +559,9 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             )
             with open(implicit_ref_path, "w", encoding="utf-8") as f:
                 f.write(implicit_ref_content)
-    # 14. Guard StickyLineInfo construction in LspFileBreadcrumbsCollector (#734 / IJPL-260061) against
+    # 14. Guard StickyLineInfo construction in LspFileBreadcrumbsCollector (#734 / IJPL-260061 / 786d5aa0) against
     # incomplete declarations where selectionRange.start >= range.end (textOffset >= endOffset).
+    # Fixed upstream in 786d5aa0 (271 / 2027.1); drop once the intellij-community sync source includes 786d5aa0.
     breadcrumbs_collector_path = os.path.join(
         base_dir,
         "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/features/documentSymbol/LspFileBreadcrumbsCollector.kt"
@@ -576,14 +582,20 @@ fun getDocumentFilterPattern(filter: DocumentFilter): Either<String, Any>? {
             with open(breadcrumbs_collector_path, "w", encoding="utf-8") as f:
                 f.write(breadcrumbs_content)
 
-    # 15. Make Lsp4jClient.publishDiagnostics open for subclassing in DartLspServerDescriptor
-    # See https://github.com/flutter/flutter-intellij/issues/9239
+    # 15. Make Lsp4jClient.publishDiagnostics open for subclassing in DartLspServerDescriptor (IJPL-265850).
+    # See https://youtrack.jetbrains.com/issue/IJPL-265850 and https://github.com/flutter/flutter-intellij/issues/9239.
+    # Remove once IJPL-265850 is resolved in the intellij-community sync source / minimum supported IDE version.
     lsp4j_client_path = os.path.join(base_dir, "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/api/Lsp4jClient.kt")
     if os.path.exists(lsp4j_client_path):
         with open(lsp4j_client_path, "r", encoding="utf-8") as f:
             lsp4j_client_content = f.read()
         old_pub_diag = "  final override fun publishDiagnostics(params: PublishDiagnosticsParams): Unit ="
-        new_pub_diag = "  // Dart patch: make publishDiagnostics open for DartLsp4jClient (https://github.com/flutter/flutter-intellij/issues/9239)\n  override fun publishDiagnostics(params: PublishDiagnosticsParams): Unit ="
+        new_pub_diag = (
+            "  // Dart patch (IJPL-265850): make publishDiagnostics open for DartLsp4jClient\n"
+            "  // (https://github.com/flutter/flutter-intellij/issues/9239).\n"
+            "  // Remove once IJPL-265850 is resolved in the intellij-community sync source / minimum supported IDE version.\n"
+            "  override fun publishDiagnostics(params: PublishDiagnosticsParams): Unit ="
+        )
         if old_pub_diag in lsp4j_client_content:
             lsp4j_client_content = lsp4j_client_content.replace(old_pub_diag, new_pub_diag)
             with open(lsp4j_client_path, "w", encoding="utf-8") as f:

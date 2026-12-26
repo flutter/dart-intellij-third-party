@@ -121,8 +121,13 @@ class DartLspConfigurationSync(private val project: Project) {
      * count is recomputed once, project-wide, per settings change - i.e. per rare and explicit
      * user action.
      *
-     * The clean fix is an invalidation hook on the cache of the vendored LSP client; that is a
-     * change to JetBrains-owned code and is proposed to the maintainers along with this work.
+     * Upstream added `LspClient.invalidateServerResults()` in IJPL-256620 (2026.3+), but it is
+     * currently annotated `@ApiStatus.Internal`.
+     *
+     * TODO(https://youtrack.jetbrains.com/issue/IJPL-265853): Replace this
+     * [PsiManager.dropPsiCaches] and internal [LspServerManagerImpl.refreshInlayHints] workaround
+     * with `LspClient.invalidateServerResults()` once it is made public API and available in the
+     * minimum supported IDE version (or `platform-lsp` sync source).
      */
     private fun scheduleInlayHintRefresh() {
         ApplicationManager.getApplication().invokeLater({
