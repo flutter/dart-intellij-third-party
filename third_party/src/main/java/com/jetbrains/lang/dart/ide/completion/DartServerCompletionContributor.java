@@ -19,17 +19,17 @@ import com.intellij.lang.html.HTMLLanguage;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.lang.xml.XMLLanguage;
 import com.intellij.openapi.actionSystem.IdeActions;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.keymap.KeymapUtil;
+import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.*;
-import com.intellij.psi.impl.source.resolve.reference.impl.PsiMultiReference;
 import com.intellij.refactoring.util.CommonRefactoringUtil;
 import com.intellij.ui.IconManager;
 import com.intellij.ui.LayeredIcon;
@@ -41,6 +41,7 @@ import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.assists.AssistUtils;
 import com.jetbrains.lang.dart.assists.DartSourceEditException;
 import com.jetbrains.lang.dart.ide.codeInsight.DartCodeInsightSettings;
+import com.jetbrains.lang.dart.logging.PluginLogger;
 import com.jetbrains.lang.dart.psi.*;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.util.DartResolveUtil;
@@ -48,15 +49,21 @@ import org.apache.commons.lang3.StringUtils;
 import org.dartlang.analysis.server.protocol.*;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.intellij.patterns.PlatformPatterns.psiElement;
 import static com.intellij.patterns.PlatformPatterns.psiFile;
 import static com.intellij.patterns.StandardPatterns.or;
 
 public final class DartServerCompletionContributor extends CompletionContributor {
+  private static final Logger LOG = PluginLogger.INSTANCE.createLogger(DartServerCompletionContributor.class);
+  @VisibleForTesting
+  static final Set<String> DISABLED_EXTENSIONS = ConcurrentHashMap.newKeySet();
+
   public DartServerCompletionContributor() {
     extend(CompletionType.BASIC,
            or(psiElement().withLanguage(DartLanguage.INSTANCE),
@@ -73,6 +80,10 @@ public final class DartServerCompletionContributor extends CompletionContributor
                final PsiFile originalFile = parameters.getOriginalFile();
                final Project project = originalFile.getProject();
 
+               if (originalFile instanceof DartExpressionCodeFragment || DartAnalysisServerService.isLspCompletionEnabled(project)) {
+                 return;
+               }
+
                if (originalResultSet.getPrefixMatcher().getPrefix().isEmpty() &&
                    isRightAfterBadIdentifier(parameters.getEditor().getDocument().getImmutableCharSequence(), parameters.getOffset())) {
                  return;
@@ -83,12 +94,6 @@ public final class DartServerCompletionContributor extends CompletionContributor
                final CompletionResultSet resultSet = uriPrefix != null
                                                      ? originalResultSet.withRelevanceSorter(sorter).withPrefixMatcher(uriPrefix)
                                                      : originalResultSet.withRelevanceSorter(sorter);
-
-               // If completion is requested in "Evaluate Expression" dialog or when editing a breakpoint condition, use runtime completion.
-               if (originalFile instanceof DartExpressionCodeFragment) {
-                 appendRuntimeCompletion(parameters, resultSet);
-                 return;
-               }
 
                VirtualFile file = DartResolveUtil.getRealVirtualFile(originalFile);
                if (file instanceof VirtualFileWindow) {
@@ -131,7 +136,7 @@ public final class DartServerCompletionContributor extends CompletionContributor
                  }
 
                  updatedResultSet.addElement(createLookupElementAskingExtensions(project, suggestion, null, null));
-               }, (includedSet, includedKinds, includedRelevanceTags, libraryFilePathSD) -> {
+               }, (includedSet, includedKinds, includedRelevanceTags) -> {
                  if (includedKinds.isEmpty()) {
                    return;
                  }
@@ -141,27 +146,9 @@ public final class DartServerCompletionContributor extends CompletionContributor
                    return;
                  }
 
-                 Map<String, Map<String, Set<String>>> existingImports = das.getExistingImports(libraryFilePathSD);
                  for (AvailableSuggestion suggestion : suggestionSet.getItems()) {
                    final String kind = suggestion.getElement().getKind();
                    if (!includedKinds.contains(kind)) {
-                     continue;
-                   }
-
-                   Set<String> importedLibraries = new HashSet<>();
-                   if (existingImports != null) {
-                     for (Map.Entry<String, Map<String, Set<String>>> entry : existingImports.entrySet()) {
-                       String importedLibraryUri = entry.getKey();
-                       Map<String, Set<String>> importedLibrary = entry.getValue();
-                       Set<String> names = importedLibrary.get(suggestion.getDeclaringLibraryUri());
-                       if (names != null && names.contains(suggestion.getLabel())) {
-                         importedLibraries.add(importedLibraryUri);
-                       }
-                     }
-                   }
-
-                   if (!importedLibraries.isEmpty() && !importedLibraries.contains(suggestionSet.getUri())) {
-                     // If some library exports this label but the current suggestion set does not, we should filter.
                      continue;
                    }
 
@@ -260,38 +247,6 @@ public final class DartServerCompletionContributor extends CompletionContributor
     return !Character.isJavaIdentifierStart(text.charAt(currentOffset));
   }
 
-  private static void appendRuntimeCompletion(@NotNull CompletionParameters parameters,
-                                              @NotNull CompletionResultSet resultSet) {
-    final PsiFile originalFile = parameters.getOriginalFile();
-    final Project project = originalFile.getProject();
-    final PsiElement contextElement = originalFile.getContext();
-    if (contextElement == null) {
-      return;
-    }
-
-    final VirtualFile contextFile = contextElement.getContainingFile().getVirtualFile();
-    final int contextOffset = contextElement.getTextOffset();
-
-    final Document dummyDocument = FileDocumentManager.getInstance().getDocument(originalFile.getVirtualFile());
-    if (dummyDocument == null) {
-      return;
-    }
-
-    final String code = dummyDocument.getText();
-    final int codeOffset = parameters.getOffset();
-
-    final DartAnalysisServerService das = DartAnalysisServerService.getInstance(project);
-    final Pair<List<CompletionSuggestion>, List<RuntimeCompletionExpression>> completionResult =
-      das.execution_getSuggestions(code, codeOffset,
-                                   contextFile, contextOffset,
-                                   Collections.emptyList(), Collections.emptyList());
-    if (completionResult != null && completionResult.getFirst() != null) {
-      for (CompletionSuggestion suggestion : completionResult.getFirst()) {
-        resultSet.addElement(createLookupElementAskingExtensions(project, suggestion, null, null));
-      }
-    }
-  }
-
   private static CompletionSorter createSorter(@NotNull CompletionParameters parameters, @NotNull PrefixMatcher prefixMatcher) {
     final LookupElementWeigher dartWeigher = new LookupElementWeigher("dartRelevance", true, false) {
       @Override
@@ -364,56 +319,6 @@ public final class DartServerCompletionContributor extends CompletionContributor
     return null;
   }
 
-  @Override
-  public void beforeCompletion(@NotNull CompletionInitializationContext context) {
-    final PsiElement psiElement = context.getFile().findElementAt(context.getStartOffset());
-    final PsiElement parent = psiElement != null ? psiElement.getParent() : null;
-    if (parent instanceof DartStringLiteralExpression) {
-      final PsiElement parentParent = parent.getParent();
-      if (parentParent instanceof DartUriElement) {
-        final Pair<String, TextRange> uriAndRange = ((DartUriElement)parentParent).getUriStringAndItsRange();
-        context.setReplacementOffset(parentParent.getTextRange().getStartOffset() + uriAndRange.second.getEndOffset());
-      }
-      else {
-        // If replacement context is not set explicitly then com.intellij.codeInsight.completion.CompletionProgressIndicator#duringCompletion
-        // implementation looks for the reference at caret and on Tab replaces the whole reference.
-        // angular_analyzer_plugin provides angular-specific completion inside Dart string literals. Without the following hack Tab replaces
-        // too much useful text. This hack is not ideal though as it may leave a piece of tail not replaced.
-        // TODO: use replacementLength received from the server
-        context.setReplacementOffset(context.getReplacementOffset());
-      }
-    }
-    else {
-      PsiReference reference = context.getFile().findReferenceAt(context.getStartOffset());
-      if (reference instanceof PsiMultiReference && ((PsiMultiReference)reference).getReferences().length > 0) {
-        reference.getRangeInElement(); // to ensure that references are sorted by range
-        reference = ((PsiMultiReference)reference).getReferences()[0];
-      }
-      if (reference instanceof DartNewExpression) {
-        // historically DartNewExpression is a reference; it can appear here only in situation like new Foo(o.<caret>);
-        // without the following hack closing paren is replaced on Tab. We won't get here if at least one symbol after dot typed.
-        if (((DartNewExpression) reference).getLastChild() instanceof PsiErrorElement) {
-          // f(.new) or f(.named) - we want default replacement logic
-        } else {
-          context.setReplacementOffset(context.getStartOffset());
-        }
-      } else if (reference instanceof DartParenthesizedExpression ||
-          reference instanceof DartListLiteralExpression ||
-          reference instanceof DartSetOrMapLiteralExpression) {
-        context.setReplacementOffset(context.getStartOffset());
-      }
-      if (reference instanceof DartReferenceExpression) {
-        final PsiElement firstChild = ((DartReferenceExpression)reference).getFirstChild();
-        final PsiElement lastChild = ((DartReferenceExpression)reference).getLastChild();
-        if (firstChild != lastChild &&
-            lastChild instanceof PsiErrorElement &&
-            context.getStartOffset() <= firstChild.getTextRange().getEndOffset()) {
-          context.setReplacementOffset(firstChild.getTextRange().getEndOffset());
-        }
-      }
-    }
-  }
-
   private static Icon applyOverlay(Icon base, boolean condition, Icon overlay) {
     if (condition) {
       return LayeredIcon.layeredIcon(new Icon[]{base, overlay});
@@ -421,14 +326,30 @@ public final class DartServerCompletionContributor extends CompletionContributor
     return base;
   }
 
-  private static @NotNull LookupElement createLookupElementAskingExtensions(@NotNull Project project,
-                                                                            @NotNull CompletionSuggestion suggestion,
-                                                                            @Nullable String displayUri,
-                                                                            @Nullable SuggestionDetailsInsertHandlerBase insertHandler) {
+  @VisibleForTesting
+  @SuppressWarnings("deprecation")
+  static @NotNull LookupElement createLookupElementAskingExtensions(@NotNull Project project,
+                                                                    @NotNull CompletionSuggestion suggestion,
+                                                                    @Nullable String displayUri,
+                                                                    @Nullable SuggestionDetailsInsertHandlerBase insertHandler) {
     for (DartCompletionExtension extension : DartCompletionExtension.getExtensions()) {
-      LookupElement lookupElement = extension.createLookupElement(project, suggestion);
-      if (lookupElement != null) {
-        return lookupElement;
+      String extensionName = extension.getClass().getName();
+      if (DISABLED_EXTENSIONS.contains(extensionName)) {
+        continue;
+      }
+      try {
+        LookupElement lookupElement = extension.createLookupElement(project, suggestion);
+        if (lookupElement != null) {
+          return lookupElement;
+        }
+      }
+      catch (ProcessCanceledException e) {
+        throw e;
+      }
+      catch (Throwable t) {
+        if (DISABLED_EXTENSIONS.add(extensionName)) {
+          LOG.warn("Exception from DartCompletionExtension (disabling for session): " + extensionName, t);
+        }
       }
     }
     return createLookupElement(project, suggestion, displayUri, insertHandler);
@@ -652,7 +573,7 @@ public final class DartServerCompletionContributor extends CompletionContributor
       null);
   }
 
-  private static Icon getBaseImage(Element element) {
+  static Icon getBaseImage(Element element) {
     final String elementKind = element.getKind();
     return switch (elementKind) {
       case ElementKind.CLASS, ElementKind.CLASS_TYPE_ALIAS -> element.isAbstract() ? AllIcons.Nodes.AbstractClass : AllIcons.Nodes.Class;
@@ -665,7 +586,7 @@ public final class DartServerCompletionContributor extends CompletionContributor
       case ElementKind.SETTER -> element.isTopLevelOrStatic() ? AllIcons.Nodes.PropertyWriteStatic : AllIcons.Nodes.PropertyWrite;
       case ElementKind.METHOD -> element.isAbstract() ? AllIcons.Nodes.AbstractMethod : AllIcons.Nodes.Method;
       case ElementKind.FUNCTION -> AllIcons.Nodes.Lambda;
-      case ElementKind.FUNCTION_TYPE_ALIAS -> AllIcons.Nodes.Annotationtype;
+      case ElementKind.FUNCTION_TYPE_ALIAS, ElementKind.TYPE_ALIAS -> AllIcons.Nodes.Annotationtype;
       case ElementKind.TOP_LEVEL_VARIABLE -> AllIcons.Nodes.Variable;
       case ElementKind.EXTENSION -> AllIcons.Nodes.Include;
       default -> null;

@@ -12,9 +12,7 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiWhiteSpace;
 import com.intellij.psi.util.PsiTreeUtil;
-import com.intellij.ui.IconManager;
 import com.intellij.ui.LayeredIcon;
-import com.intellij.ui.PlatformIcons;
 import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.lang.dart.DartComponentType;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
@@ -115,7 +113,7 @@ final class DartStructureViewElement extends PsiTreeElementBase<PsiElement> {
       }
       case ElementKind.FUNCTION -> element.isTopLevelOrStatic() ? TOP_LEVEL_FUNCTION_ICON : Lambda;
       case ElementKind.FUNCTION_INVOCATION -> FUNCTION_INVOCATION_ICON;
-      case ElementKind.FUNCTION_TYPE_ALIAS -> DartComponentType.TYPEDEF.getIcon();
+      case ElementKind.FUNCTION_TYPE_ALIAS, ElementKind.TYPE_ALIAS -> DartComponentType.TYPEDEF.getIcon();
       case ElementKind.GETTER -> element.isTopLevelOrStatic() ? PropertyReadStatic : PropertyRead;
       case ElementKind.METHOD -> {
         if (element.isAbstract()) yield AbstractMethod;

@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.ui.InputValidator;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.Disposer;
@@ -21,7 +22,6 @@ import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.psi.PsiFile;
 import com.intellij.psi.search.FilenameIndex;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.GlobalSearchScopesCore;
@@ -36,9 +36,6 @@ import com.intellij.xdebugger.frame.XStackFrame;
 import com.intellij.xdebugger.frame.XSuspendContext;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.DartFileType;
-import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
-import com.jetbrains.lang.dart.analyzer.DartFileInfo;
-import com.jetbrains.lang.dart.analyzer.DartFileInfoKt;
 import com.jetbrains.lang.dart.ide.runner.DartConsoleFilter;
 import com.jetbrains.lang.dart.ide.runner.actions.DartPopFrameAction;
 import com.jetbrains.lang.dart.ide.runner.base.DartDebuggerEditorsProvider;
@@ -46,15 +43,14 @@ import com.jetbrains.lang.dart.ide.runner.server.OpenDartObservatoryUrlAction;
 import com.jetbrains.lang.dart.ide.runner.server.vmService.frame.DartVmServiceEvaluator;
 import com.jetbrains.lang.dart.ide.runner.server.vmService.frame.DartVmServiceStackFrame;
 import com.jetbrains.lang.dart.ide.runner.server.vmService.frame.DartVmServiceSuspendContext;
+import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.element.*;
 import com.jetbrains.lang.dart.ide.runner.server.webdev.DartDaemonParserUtil;
 import com.jetbrains.lang.dart.util.DartBazelFileUtil;
-import com.jetbrains.lang.dart.util.DartResolveUtil;
 import com.jetbrains.lang.dart.util.DartUrlResolver;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import org.dartlang.vm.service.VmService;
-import org.dartlang.vm.service.element.*;
-import org.dartlang.vm.service.logging.Logging;
+import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.VmService;
+import com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.logging.Logging;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -90,7 +86,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
   private final Map<String, LightVirtualFile> myScriptIdToContentMap = new HashMap<>();
   private final Map<String, Int2ObjectMap<Pair<Integer, Integer>>> myScriptIdToLinesAndColumnsMap = new HashMap<>();
 
-  private final @Nullable String myDASExecutionContextId;
   private final @NotNull DebugType myDebugType;
   private final int myTimeout;
   private final @Nullable VirtualFile myCurrentWorkingDirectory;
@@ -107,7 +102,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
   public DartVmServiceDebugProcess(@NotNull XDebugSession session,
                                    @Nullable ExecutionResult executionResult,
                                    @NotNull DartUrlResolver dartUrlResolver,
-                                   @Nullable String dasExecutionContextId,
                                    @NotNull DebugType debugType,
                                    int timeout,
                                    @Nullable VirtualFile currentWorkingDirectory) {
@@ -127,16 +121,11 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
 
     session.setPauseActionSupported(true);
 
-    myDASExecutionContextId = dasExecutionContextId;
-
     if (DebugType.REMOTE == debugType) {
-      LOG.assertTrue(myExecutionResult == null && myDASExecutionContextId == null, myExecutionResult);
+      LOG.assertTrue(myExecutionResult == null, myExecutionResult);
     }
-    else if (DebugType.CLI == debugType) {
-      LOG.assertTrue(myExecutionResult != null && myDASExecutionContextId != null, myDASExecutionContextId + myExecutionResult);
-    }
-    else if (DebugType.WEBDEV == debugType) {
-      LOG.assertTrue(myExecutionResult != null && myDASExecutionContextId == null, myExecutionResult);
+    else {
+      LOG.assertTrue(myExecutionResult != null, "ExecutionResult must not be null for " + debugType);
     }
   }
 
@@ -276,7 +265,7 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
   }
 
   private void setLogger() {
-    Logging.setLogger(new org.dartlang.vm.service.logging.Logger() {
+    Logging.setLogger(new com.jetbrains.lang.dart.ide.runner.server.vmService.vmServiceDrivers.service.logging.Logger() {
       @Override
       public void logError(final String message) {
         if (message.contains("\"code\":102,")) { // Cannot add breakpoint, already logged in logInformation()
@@ -403,16 +392,16 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
       if (remoteUri.startsWith(DartUrlResolver.DART_PREFIX)) continue;
       if (remoteUri.startsWith(DartUrlResolver.PACKAGE_PREFIX)) continue;
 
-      final PsiFile[] localFilesWithSameName = ReadAction.compute(() -> {
+      final Collection<VirtualFile> localFilesWithSameName = ReadAction.compute(() -> {
         final String remoteFileName = PathUtil.getFileName(remoteUri);
         final GlobalSearchScope scope = GlobalSearchScopesCore.directoryScope(getSession().getProject(), projectRoot, true);
-        return FilenameIndex.getFilesByName(getSession().getProject(), remoteFileName, scope);
+        return FilenameIndex.getVirtualFilesByName(remoteFileName, scope);
       });
 
       int howManyFilesMatch = 0;
 
-      for (PsiFile psiFile : localFilesWithSameName) {
-        final VirtualFile file = DartResolveUtil.getRealVirtualFile(psiFile);
+      for (VirtualFile file : localFilesWithSameName) {
+        ProgressManager.checkCanceled();
         if (file == null) continue;
 
         LOG.assertTrue(file.getPath().startsWith(projectRoot.getPath() + "/"), file.getPath() + "," + projectRoot.getPath());
@@ -462,9 +451,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
     myVmConnected = false;
 
     if (myVmServiceWrapper != null) {
-      if (myDASExecutionContextId != null) {
-        DartAnalysisServerService.getInstance(getSession().getProject()).execution_deleteContext(myDASExecutionContextId);
-      }
 
       Disposer.dispose(myVmServiceWrapper);
     }
@@ -570,15 +556,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
       result.add(threeSlashize(new File(filePath).toURI().toString()));
     }
 
-    // package: (if applicable)
-    if (myDASExecutionContextId != null) {
-      final String uriByServer =
-        DartAnalysisServerService.getInstance(getSession().getProject()).execution_mapUri(myDASExecutionContextId, file);
-      if (uriByServer != null) {
-        result.add(uriByServer);
-      }
-    }
-
     // remote prefix (if applicable)
     if (myRemoteProjectRootUri != null) {
       final VirtualFile pubspec = myDartUrlResolver.getPubspecYamlFile();
@@ -620,15 +597,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
   public @Nullable XSourcePosition getSourcePosition(@NotNull String isolateId, @NotNull ScriptRef scriptRef, int tokenPos) {
     VirtualFile file = ReadAction.compute(() -> {
       String uri = scriptRef.getUri();
-
-      if (myDASExecutionContextId != null && !isDartPatchUri(uri)) {
-        String filePathOrUri =
-          DartAnalysisServerService.getInstance(getSession().getProject()).execution_mapUri(myDASExecutionContextId, uri);
-        if (filePathOrUri != null) {
-          DartFileInfo fileInfo = DartFileInfoKt.getDartFileInfo(getSession().getProject(), filePathOrUri);
-          return fileInfo.findFile();
-        }
-      }
 
       final VirtualFile pubspec = myDartUrlResolver.getPubspecYamlFile();
       if (myRemoteProjectRootUri != null && uri.startsWith(myRemoteProjectRootUri) && pubspec != null) {
@@ -692,11 +660,6 @@ public class DartVmServiceDebugProcess extends XDebugProcess {
     if (lineAndColumn == null) return XDebuggerUtil.getInstance().createPositionByOffset(file, 0);
 
     return XDebuggerUtil.getInstance().createPosition(file, lineAndColumn.first, lineAndColumn.second);
-  }
-
-  private static boolean isDartPatchUri(@NotNull String uri) {
-    // dart:_builtin or dart:core-patch/core_patch.dart
-    return uri.startsWith("dart:_") || uri.startsWith("dart:") && uri.contains("-patch/");
   }
 
   private static Int2ObjectMap<Pair<Integer, Integer>> createTokenPosToLineAndColumnMap(@NotNull List<List<Integer>> tokenPosTable) {

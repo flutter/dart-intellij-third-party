@@ -2,13 +2,12 @@
 # https://docs.gradle.org/current/userguide/platforms.html#sub::toml-dependencies-format
 
 [versions]
-guava = "33.6.0-jre"
+guava = "33.8.0-jre"
 junit = "4.13.2"
-kotlin = "2.4.0"
-intellijPlatform = "2.16.0"
+kotlin = "2.5.0"
+intellijPlatform = "2.20.1"
 changelog = "2.5.0"
-kover = "0.9.8"
-lsp4ij = "0.19.3"
+kover = "0.9.11"
 
 [libraries]
 guava = { module = "com.google.guava:guava", version.ref = "guava" }

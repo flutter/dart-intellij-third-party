@@ -4,11 +4,9 @@ package com.jetbrains.lang.dart.analyzer;
 import com.jetbrains.lang.dart.logging.PluginLogger;
 
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
-import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPassFactory;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
-import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
@@ -48,7 +46,6 @@ public final class DartServerData {
   private final Map<DartFileInfo, Outline> myOutlineData = Collections.synchronizedMap(new HashMap<>());
 
   private final Map<Integer, AvailableSuggestionSet> myAvailableSuggestionSetMap = Collections.synchronizedMap(new HashMap<>());
-  private final Map<String, Map<String, Map<String, Set<String>>>> myExistingImports = Collections.synchronizedMap(new HashMap<>());
 
   private final Set<DartLocalFileInfo> myLocalFilesWithUnsentChanges = ConcurrentHashMap.newKeySet();
 
@@ -108,11 +105,6 @@ public final class DartServerData {
     }
 
     myClosingLabelData.put(fileInfo, newClosingLabels);
-    if (file != null) {
-      Arrays.stream(EditorFactory.getInstance().getAllEditors())
-        .filter(editor -> file.equals(editor.getVirtualFile()))
-        .forEach(editor -> DeclarativeInlayHintsPassFactory.Companion.scheduleRecompute(editor, myService.getProject()));
-    }
   }
 
   void computedHighlights(@NotNull DartFileInfo fileInfo, @NotNull List<? extends HighlightRegion> regions) {
@@ -168,16 +160,7 @@ public final class DartServerData {
     }
   }
 
-  void computedExistingImports(@NotNull String filePathSD, @NotNull Map<String, Map<String, Set<String>>> existingImports) {
-    if (existingImports.isEmpty()) {
-      myExistingImports.remove(filePathSD);
-      return;
-    }
-
-    myExistingImports.put(filePathSD, existingImports);
-  }
-
-  static @NotNull DartNavigationRegion createDartNavigationRegion(final @NotNull DartAnalysisServerService service,
+  private static @NotNull DartNavigationRegion createDartNavigationRegion(final @NotNull DartAnalysisServerService service,
                                                                   final @Nullable VirtualFile file,
                                                                   final @NotNull NavigationRegion region) {
     final int offset = service.getConvertedOffset(file, region.getOffset());
@@ -378,22 +361,21 @@ public final class DartServerData {
   boolean hasAllData_TESTS_ONLY(@NotNull VirtualFile file) {
     assert ApplicationManager.getApplication().isUnitTestMode();
 
-    DartLocalFileInfo fileInfo = (DartLocalFileInfo) DartFileInfoKt.getDartFileInfo(myService.getProject(), file);
+    Project project = myService.getProject();
+    DartLocalFileInfo fileInfo = (DartLocalFileInfo) DartFileInfoKt.getDartFileInfo(project, file);
 
+    // Highlights, navigation, and closing labels arrive over LSP instead of as legacy notifications
+    // once the SDK supports them (no HIGHLIGHTS/NAVIGATION subscription; the server skips
+    // analysis.closingLabels when the client advertises experimental.closingLabels), so legacy data
+    // for them never shows up.
     return isErrorInfoUpToDate(fileInfo) &&
-           myHighlightData.get(fileInfo) != null &&
-           myNavigationData.get(fileInfo) != null &&
+           (DartAnalysisServerService.isLspHighlightingActive(project) || myHighlightData.get(fileInfo) != null) &&
+           (!DartAnalysisServerService.isLegacyNavigationNeeded(project) || myNavigationData.get(fileInfo) != null) &&
            myOverrideData.get(fileInfo) != null &&
            myImplementedClassData.get(fileInfo) != null &&
            myImplementedMemberData.get(fileInfo) != null &&
            myOutlineData.get(fileInfo) != null &&
-           myClosingLabelData.get(fileInfo) != null;
-  }
-
-  @Nullable
-  Map<String, Map<String, Set<String>>> getExistingImports(@Nullable String filePathSD) {
-    if (filePathSD == null) return null;
-    return myExistingImports.get(filePathSD);
+           (DartAnalysisServerService.isLspClosingLabelsEnabled(project) || myClosingLabelData.get(fileInfo) != null);
   }
 
   private void forceFileAnnotation(final @Nullable VirtualFile file, final boolean clearCache) {
@@ -415,6 +397,13 @@ public final class DartServerData {
 
   void onFilesContentUpdated() {
     myLocalFilesWithUnsentChanges.clear();
+  }
+
+  void onFileOpened(final @NotNull VirtualFile file) {
+    if (DartFileInfoKt.getDartFileInfo(myService.getProject(), file) instanceof DartLocalFileInfo localFileInfo
+        && !FileDocumentManager.getInstance().isFileModified(file)) {
+      myLocalFilesWithUnsentChanges.remove(localFileInfo);
+    }
   }
 
   void onFileClosed(final @NotNull VirtualFile file) {

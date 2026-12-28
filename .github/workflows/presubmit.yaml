@@ -5,25 +5,61 @@ on:
   push:
     branches:
       - main
+      - '2025.2'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # Job 0: Check AI Configuration and Agent Skills
+  check-ai-config:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows catches scripts that assume LF line endings or POSIX paths.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use Windows-style line endings (on windows only)
+        if: ${{ runner.os == 'Windows' }}
+        # Pin a CRLF checkout for text files, as in a typical Windows clone.
+        run: git config --global core.autocrlf true
+
+      - name: Checkout code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Dart
+        uses: dart-lang/setup-dart@6afc89df92d6eb3834022f73cd65adc8cdfcb92d # v1.8.1
+      - name: Check agent skills documentation
+        run: ./tool/check_agent_skills.sh
+      - name: Lint agent skills
+        run: ./tool/validate_skills.sh
+      - name: Check AI ignore configurations
+        run: ./tool/check_ai_config.sh
+
   # Job 1: Build Plugin
   build-plugin:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6 # Use the latest stable version of actions/checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: Set up JDK
-        uses: actions/setup-java@v5 # https://github.com/marketplace/actions/setup-java-jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin' # Recommended distribution
           java-version: '21' # Match version in build.gradle.kts
-          cache: 'gradle' # Cache Gradle dependencies
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Build Plugin Action
         run: ./gradlew buildPlugin
@@ -32,27 +68,44 @@ jobs:
   # Job 2: Unit Tests
   unit-tests:
     needs: build-plugin
+    # Backstop for the whole job. The test step has a shorter timeout of its own, so a hang fails that step
+    # and the upload steps below still run.
+    timeout-minutes: 30
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }} # Use the OS from the matrix
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6 # Use the latest stable version of actions/checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: Set up JDK
-        uses: actions/setup-java@v5 # https://github.com/marketplace/actions/setup-java-jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin' # Recommended distribution
           java-version: '21' # Match version in build.gradle.kts
-          cache: 'gradle' # Cache Gradle dependencies
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Provision Dart SDK
+        run: ../tool/provision_dart.sh
+        working-directory: third_party
+        shell: bash
 
       - name: Unit Test Action
-        run: ./gradlew :test --tests "com.jetbrains.lang.dart.*"
+        # This step normally takes 4-10 minutes. Without a timeout, a hung test runs until GitHub's 6-hour default.
+        timeout-minutes: 20
+        run: |
+          export DART_HOME="$GITHUB_WORKSPACE/dart-sdk"
+          ./gradlew :test --tests "com.jetbrains.lang.dart.*"
         working-directory: third_party
+        shell: bash
 
       - name: Upload test results
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: test-results-${{ matrix.os }}
@@ -61,8 +114,24 @@ jobs:
             **/build/test-results/
           if-no-files-found: ignore
 
+      # The IDE test log and the thread dumps the platform writes when it detects a stall (e.g. "Cannot execute
+      # background write action in 10 seconds") are under the hidden .intellijPlatform sandbox, which isn't in the
+      # test results. Keep them when the tests fail, time out, or are cancelled.
+      - name: Upload IDE test logs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() || cancelled()
+        with:
+          name: ide-test-logs-${{ matrix.os }}
+          path: |
+            third_party/.intellijPlatform/sandbox/*/*/log-test/
+            !third_party/.intellijPlatform/sandbox/*/*/log-test/**/open*telemetry*
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   # Job 3: Verify Plugin
   verify-plugin:
+    # Skip on forks. `ubuntu-large` runners are only available in the flutter org.
+    if: github.repository == 'flutter/dart-intellij-third-party'
     needs: build-plugin
     strategy:
       matrix:
@@ -73,10 +142,12 @@ jobs:
     runs-on: ${{ matrix.os }} # Use the OS from the matrix
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6 # Use the latest stable version of actions/checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: Free up disk space (on ubuntu only)
-        if: ${{ matrix.os == 'uubuntu-large' }}
+        if: ${{ matrix.os == 'ubuntu-large' }}
         # Inspired by the https://github.com/marketplace/actions/free-disk-space-ubuntu action
         # See: https://github.com/flutter/dart-intellij-third-party/issues/220
         run: |
@@ -92,70 +163,66 @@ jobs:
           df -h
 
       - name: Set up JDK
-        uses: actions/setup-java@v5 # https://github.com/marketplace/actions/setup-java-jdk
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin' # Recommended distribution
           java-version: '21' # Match version in build.gradle.kts
-          cache: 'gradle' # Cache Gradle dependencies
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      # `verifyPlugin` gates on severity via `failureLevel` in build.gradle.kts.
+      # The steps below use `!cancelled()` so that a failure in one verification
+      # still reports the others, and so that "Check baselines" always runs to
+      # explain *which* issues are new -- that diagnosis is the whole point, and
+      # it used to be skipped precisely when the verifier failed.
       - name: Verify Plugin Actions
-        run: |
-          ./gradlew verifyPlugin
-          ./gradlew verifyPluginProjectConfiguration
-          ./gradlew verifyPluginSignature
-          ./gradlew verifyPluginStructure
+        run: ./gradlew verifyPlugin
         working-directory: third_party
+
+      - name: Verify Plugin Project Configuration
+        if: ${{ !cancelled() }}
+        run: ./gradlew verifyPluginProjectConfiguration
+        working-directory: third_party
+
+      - name: Verify Plugin Signature
+        if: ${{ !cancelled() }}
+        run: ./gradlew verifyPluginSignature
+        working-directory: third_party
+
+      - name: Verify Plugin Structure
+        if: ${{ !cancelled() }}
+        run: ./gradlew verifyPluginStructure
+        working-directory: third_party
+
       - name: Upload verifier results
-        uses: actions/upload-artifact@v7
-        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() }}
         with:
           name: build
           path: |
             **/build/reports/
             **/build/test-results/
+
+      # Diffs every report produced above against tool/baseline/<IDE branch>/.
+      # New problems are surfaced as job annotations and in the job summary.
       - name: Check baselines
+        if: ${{ !cancelled() }}
+        run: ./third_party/tool/check_verifier_baselines.sh check
+
+  # Job 4: Reviewer assignment script tests (.github/scripts/)
+  assign-reviewers-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # Node and yq are preinstalled on GitHub's Ubuntu runners; with yq present,
+      # the test that loads .github/assign-reviewers.yml runs instead of skipping.
+      - name: Run tests
         run: |
-          
-          RED='\033[0;31m'
-          GREEN='\033[0;32m'
-          YELLOW='\033[1;33m'
-          BOLD='\033[1m'
-          NC='\033[0m' # None (Reset)
-
-          EXIT_STATUS=0
-          for version in 251 252 253 261; do
-            echo -e "${BOLD}Checking baseline for $version...${NC}"
-            BASELINE="third_party/tool/baseline/$version/verifier-baseline.txt"
-            REPORT=$(find third_party/build/reports/pluginVerifier -path "*-$version.*/report.md" | head -n 1)
-            echo "Found report: $REPORT"
-
-            if [ -f "$REPORT" ]; then
-              echo "Comparing baseline against report in $REPORT"
-              grep "^*" "$REPORT" | sort > current_issues.tmp || true
-
-              if [ -f "$BASELINE" ]; then
-                NEW_ERRORS=$(comm -13 <(sort "$BASELINE") current_issues.tmp)
-
-                if [ -n "$NEW_ERRORS" ]; then
-                  echo -e "${RED}${BOLD}Error: New verification issues found for version $version:${NC}"
-                  echo "$NEW_ERRORS"
-                  EXIT_STATUS=1
-                else
-                  echo -e "${GREEN}Verification passed for version $version (no new issues).${NC}"
-                fi
-              else
-                echo -e "${YELLOW}Warning: No baseline file found at $BASELINE. Skipping comparison.${NC}"
-              fi
-            else
-              echo -e "${RED}${BOLD}Error: Report does not exist.${NC}"
-              EXIT_STATUS=1
-            fi
-          done
-
-          if [ $EXIT_STATUS -ne 0 ]; then
-            echo -e "${RED}${BOLD}Build failed: New verification issues were detected.${NC}"
-            echo -e "${YELLOW}To update the baselines with these new issues, run:${NC}"
-            echo -e "${YELLOW}  ./third_party/tool/update_baselines.sh${NC}"
-            echo -e "${YELLOW}from the repository root and commit the changes.${NC}"
-            exit 1
-          fi
+          node --version
+          yq --version
+          node --test .github/scripts/*.test.js

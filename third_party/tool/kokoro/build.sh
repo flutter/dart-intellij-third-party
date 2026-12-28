@@ -6,6 +6,7 @@ setup
 echo "kokoro build start"
 
 cd third_party
-./gradlew buildPlugin
+
+run_gradle_with_retry buildPlugin
 
 echo "kokoro build finished"

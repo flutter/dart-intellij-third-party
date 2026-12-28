@@ -30,6 +30,11 @@ public class DartPubBuildAction extends DartPubActionBase {
   }
 
   @Override
+  protected boolean asksBeforeRunning() {
+    return true; // the folders dialog
+  }
+
+  @Override
   protected String @Nullable [] calculatePubParameters(final @NotNull Project project, final @NotNull VirtualFile pubspecYamlFile) {
     final DartPubBuildDialog dialog = new DartPubBuildDialog(project, pubspecYamlFile.getParent());
     dialog.show();

@@ -8,29 +8,27 @@ package com.jetbrains.lang.dart.dtd
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.KillableProcessHandler
 import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessListener
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.util.EventDispatcher
 import com.intellij.util.io.BaseOutputReader
-import com.jetbrains.lang.dart.analytics.Analytics
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonConsumer
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonListener
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonRequestHandler
+import com.jetbrains.lang.dart.ide.toolingDaemon.createDtdCommandLine
+import com.jetbrains.lang.dart.ide.toolingDaemon.isDtdCommandLine
 import com.jetbrains.lang.dart.logging.PluginLogger
 import com.jetbrains.lang.dart.sdk.DartSdk
-import com.jetbrains.lang.dart.sdk.DartSdkUtil
-import de.roderick.weberknecht.WebSocket
-import de.roderick.weberknecht.WebSocketEventHandler
-import de.roderick.weberknecht.WebSocketException
-import de.roderick.weberknecht.WebSocketMessage
+import com.jetbrains.lang.dart.websocket.WebSocketEventHandler
+import com.jetbrains.lang.dart.websocket.WebSocketException
+import com.jetbrains.lang.dart.websocket.WebSocketMessage
+import com.jetbrains.lang.dart.websocket.WebSocket
 import java.net.URI
-import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class DTDProcess {
@@ -40,18 +38,18 @@ class DTDProcess {
 
   private lateinit var osProcessHandler: KillableProcessHandler
 
-  private val consumerMap: MutableMap<String, DartToolingDaemonConsumer> = mutableMapOf()
+  private val consumerMap: MutableMap<String, DartToolingDaemonConsumer> = ConcurrentHashMap()
 
-  private var processRunning = false
+  @Volatile private var processRunning = false
 
-  var uri: String? = null
+  @Volatile var uri: String? = null
     private set
-  private var secret: String? = null
+  @Volatile private var secret: String? = null
 
   private val nextRequestId = AtomicInteger()
 
   private lateinit var webSocket: WebSocket
-  var webSocketReady: Boolean = false
+  @Volatile var webSocketReady: Boolean = false
     private set
   private val servicesMap: MutableMap<String, DartToolingDaemonRequestHandler> = mutableMapOf()
 
@@ -86,7 +84,7 @@ class DTDProcess {
       }
       webSocket.connect()
     } catch (e: Exception) {
-      logger.error("Failed to connect to Dart Tooling Daemon, uri: $uri", e)
+      logger.warn("Failed to connect to Dart Tooling Daemon, uri: $uri", e)
     }
   }
 
@@ -125,12 +123,7 @@ class DTDProcess {
   }
 
   fun start(sdk: DartSdk) {
-    val commandLine = GeneralCommandLine().withWorkDirectory(sdk.homePath)
-    commandLine.exePath = FileUtil.toSystemDependentName(DartSdkUtil.getDartExePath(sdk))
-    commandLine.charset = StandardCharsets.UTF_8
-    commandLine.addParameter("tooling-daemon")
-    commandLine.addParameter("--machine")
-    Analytics.updateEnvironment(commandLine)
+    val commandLine = createDtdCommandLine(sdk)
 
     osProcessHandler = object : KillableProcessHandler(commandLine) {
       override fun readerOptions(): BaseOutputReader.Options = BaseOutputReader.Options.forMostlySilentProcess()
@@ -169,7 +162,11 @@ class DTDProcess {
       connectToWebSocket(it)
     }
 
-    listener?.onProcessStarted(uri)
+    // Notify off the process output reader thread: listeners may block waiting for DTD responses,
+    // which must not stall reading the process stdout/stderr.
+    ApplicationManager.getApplication().executeOnPooledThread {
+      listener?.onProcessStarted(uri)
+    }
   }
 
   private fun sendResponse(id: String, result: JsonObject?, error: JsonObject? = null) {
@@ -193,10 +190,9 @@ class DTDProcess {
   }
 
   @Throws(WebSocketException::class)
-  fun sendRequest(method: String, params: JsonObject, includeSecret: Boolean, consumer: DartToolingDaemonConsumer) {
+  fun sendRequest(method: String, params: JsonObject, includeSecret: Boolean, consumer: DartToolingDaemonConsumer): String {
     if (!webSocketReady) {
-      logger.warn("sendRequest(\"$method\") called when the socket is not ready")
-      return
+      throw WebSocketException("sendRequest(\"$method\") called when the socket is not ready")
     }
 
     val request = JsonObject()
@@ -212,7 +208,18 @@ class DTDProcess {
 
     val requestString = request.toString()
     logger.debug("--> $requestString")
-    webSocket.send(requestString)
+    try {
+      webSocket.send(requestString)
+    } catch (t: Throwable) {
+      consumerMap.remove(id)
+      throw t
+    }
+    return id
+  }
+
+  /** Drops the pending consumer for [id], if any (e.g. after the caller timed out); a late response is ignored. */
+  fun cancelRequest(id: String) {
+    consumerMap.remove(id)
   }
 
   private inner class OSProcessListener : ProcessListener {
@@ -222,6 +229,7 @@ class DTDProcess {
       webSocketReady = false
       uri = null
       logger.info("DTD process terminated, exit code: ${event.exitCode}")
+      listener?.onProcessTerminated()
     }
 
     override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
@@ -230,7 +238,7 @@ class DTDProcess {
       if (processRunning) return
 
       // The first line of text is the command issued, which can be ignored.
-      val text = event.text.trim().takeUnless { it.endsWith(" tooling-daemon --machine") }
+      val text = event.text.trim().takeUnless { isDtdCommandLine(it) }
         ?: return
 
       var uri: String? = null
@@ -241,10 +249,12 @@ class DTDProcess {
         uri = details["uri"].asString
         secret = details["trusted_client_secret"].asString
       } catch (e: Exception) {
+        // Not the init message (e.g. `Could not find a command named "tooling-daemon"` on older SDKs).
+        // Keep waiting; if the process exits instead, processTerminated reports the failure.
         logger.warn("Failed to parse DTD init message. Error: ${e.message}. DTD message: $text")
-      } finally {
-        onProcessStarted(uri, secret)
+        return
       }
+      onProcessStarted(uri, secret)
     }
   }
 }
@@ -254,5 +264,5 @@ interface DTDProcessListener {
   fun onWebSocketClose() {}
   fun onWebSocketOpen() {}
   fun onProcessStarted(uri: String?) {}
+  fun onProcessTerminated() {}
 }
-

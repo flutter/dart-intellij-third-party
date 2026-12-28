@@ -17,6 +17,7 @@ import com.intellij.psi.PsiDocumentManager;
 import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.util.PathUtil;
 import com.intellij.util.SmartList;
+import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil;
 import com.jetbrains.lang.dart.sdk.DartSdkUtil;
@@ -25,11 +26,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.TestOnly;
 import org.junit.Assert;
 
-
 import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -72,6 +70,21 @@ public final class DartTestUtils {
 
   @TestOnly
   public static void configureDartSdk(@NotNull final Module module, @NotNull final Disposable disposable, final boolean realSdk) {
+    configureDartSdk(module, disposable, realSdk, realSdk);
+  }
+
+  /**
+   * Configures the Dart SDK for {@code module}.
+   *
+   * @param startServer whether to start the analysis server once the SDK is configured. Pass {@code false}
+   *                    for tests that must set up the server's environment before it first starts; the
+   *                    server then starts on the first request (e.g. highlighting).
+   */
+  @TestOnly
+  public static void configureDartSdk(@NotNull final Module module,
+                                      @NotNull final Disposable disposable,
+                                      final boolean realSdk,
+                                      final boolean startServer) {
     final String sdkHome;
     String tempSdk;
 
@@ -116,6 +129,11 @@ public final class DartTestUtils {
       Disposer.register(disposable, DartSdkLibUtil.enableDartSdkAndReturnUndoingDisposable(module));
     });
     IndexingTestUtil.waitUntilIndexesAreReady(module.getProject());
+    if (startServer) {
+      ApplicationManager.getApplication().runReadAction(() -> {
+        DartAnalysisServerService.getInstance(module.getProject()).serverReadyForRequest();
+      });
+    }
   }
 
   public static List<CaretPositionInfo> extractPositionMarkers(@NotNull final Project project, @NotNull final Document document) {
