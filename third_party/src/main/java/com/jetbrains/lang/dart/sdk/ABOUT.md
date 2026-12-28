@@ -18,7 +18,8 @@ SDK discovery and validation, SDK update checks, and the Dart settings page.
   across the plugin to gate features on the SDK version.
 - `DartSdkUpdateOption`: update-check channel (`DoNotCheck`, `Stable`, `StableAndDev`).
 - `DartConfigurable` (+ `.form`): the Dart settings page. Also exposes project flags such as
-  `isExperimentalLspFeaturesEnabled`, `isLspCodeActionsEnabled`, and the webdev port.
+  `isExperimentalLspFeaturesEnabled`, `isExperimentalLspFeaturesSettingEnabled`,
+  `isLspCodeActionsEnabled`, and the webdev port.
 
 ## Invariants
 - `DartSdkLibraryPresentationProvider` and `DartPackagesLibraryType` are registered in
@@ -35,5 +36,7 @@ SDK discovery and validation, SDK update checks, and the Dart settings page.
   versions; `createSdkUpdateNotification` builds it and takes the actions as parameters, so
   tests open no web page or settings dialog.
 - `DartSdkLibUtil` and `DartConfigurable` modify project libraries and module dependencies.
-- When the experimental LSP setting changes, applying `DartConfigurable` stops the LSP bridge,
-  updates client capabilities, and starts the bridge again (`DartBridgeLspServerManager`).
+- In Full LSP mode, `DartConfigurable` hides the experimental LSP checkbox and reconciles the
+  native LSP server on Apply via `DartLspService.onWorkspaceOrSdkChanged`. In Bridge mode, when
+  the experimental LSP setting changes, applying `DartConfigurable` stops the LSP bridge, updates
+  client capabilities, and starts the bridge again (`DartBridgeLspServerManager`).
