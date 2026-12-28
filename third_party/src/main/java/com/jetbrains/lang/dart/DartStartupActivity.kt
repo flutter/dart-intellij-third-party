@@ -26,6 +26,8 @@ import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
+import com.jetbrains.lang.dart.lsp.DartFullLspMode
+import com.jetbrains.lang.dart.lsp.DartLspService
 import com.jetbrains.lang.dart.projectWizard.DartModuleBuilder
 import com.jetbrains.lang.dart.sdk.DartSdk
 import com.jetbrains.lang.dart.analytics.Analytics
@@ -86,8 +88,12 @@ class DartStartupActivity : ProjectActivity {
       return
     }
 
-    readActionBlocking {
-      DartAnalysisServerService.getInstance(project).serverReadyForRequest()
+    if (DartFullLspMode.isEnabled()) {
+      DartLspService.ensureServerStarted(project)
+    } else {
+      readActionBlocking {
+        DartAnalysisServerService.getInstance(project).serverReadyForRequest()
+      }
     }
   }
 }
@@ -109,6 +115,7 @@ internal fun buildSettingsData(
 ): SettingsData {
   val settingsData = SettingsData(project)
   settingsData["experimentalLspFeaturesEnabled"] = info.experimentalLspFeaturesEnabled
+  settingsData["fullLspModeEnabled"] = info.fullLspModeEnabled
   settingsData.add(AnalyticsConstants.SDK_VERSION, info.sdkVersion)
   settingsData.add(AnalyticsConstants.PRODUCT_CODE, productCode)
   pluginVersion(AnalyticsConstants.DART_PLUGIN_ID)?.let { settingsData.add(AnalyticsConstants.DART_PLUGIN_VERSION, it) }
@@ -121,7 +128,8 @@ internal data class SettingsReportInfo(
   val sdk: DartSdk?,
   val dartSupportEnabled: Boolean,
   val sdkVersion: String,
-  val experimentalLspFeaturesEnabled: Boolean
+  val experimentalLspFeaturesEnabled: Boolean,
+  val fullLspModeEnabled: Boolean = false,
 )
 
 @VisibleForTesting

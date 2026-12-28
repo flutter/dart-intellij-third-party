@@ -15,6 +15,7 @@ import com.intellij.openapi.project.Project
 import com.jetbrains.lang.dart.analytics.Analytics
 import com.jetbrains.lang.dart.analytics.AnalyticsData
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService
+import com.jetbrains.lang.dart.lsp.DartFullLspMode
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import com.jetbrains.lang.dart.sdk.DartSdk
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
@@ -143,7 +144,13 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
     val sdk = DartSdk.getDartSdk(project) ?: return null
     if (!DartToolingDaemonService.isDartSdkVersionSufficient(sdk)) return null
     if (ModuleManager.getInstance(project).modules.none { DartSdkLibUtil.isDartSdkEnabled(it) }) return null
-    return SettingsReportInfo(sdk, true, sdk.version, DartConfigurable.isExperimentalLspFeaturesEnabled(project))
+    return SettingsReportInfo(
+      sdk,
+      true,
+      sdk.version,
+      DartConfigurable.isExperimentalLspFeaturesSettingEnabled(project),
+      DartFullLspMode.isEnabled(),
+    )
   }
 
   /** Lets a test report again: the light test project, and so this service, is shared between tests. */
