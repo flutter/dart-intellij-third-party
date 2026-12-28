@@ -1786,6 +1786,58 @@ private class LspRenameTargetFile(
             with open(structure_view_factory_path, "w", encoding="utf-8") as f:
                 f.write(factory_content)
 
+    # 24. Catch failed highlighting requests and release the dedup guard in LspHighlightingCache
+    # (IJPL-265053; partial backport of IJPL-254103 / 2cd728dbcb9abfa1ee9c6b2a08a338bd5523a2ea, in 263+, not 262).
+    # Remove once the intellij-community sync source or minimum supported IDE version includes 2cd728db (263+).
+    highlighting_cache_path = os.path.join(
+        base_dir,
+        "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/features/highlightingCommon/LspHighlightingCache.kt",
+    )
+    if not os.path.exists(highlighting_cache_path):
+        raise RuntimeError("Step #24: expected LspHighlightingCache.kt to exist")
+    with open(highlighting_cache_path, "r", encoding="utf-8") as f:
+        cache_content = f.read()
+    if "LSP highlighting request failed for" not in cache_content:
+        logger_import = "import com.intellij.openapi.diagnostic.thisLogger"
+        logger_anchor = "import com.intellij.openapi.application.readAction\n"
+        cancellation_import = "import kotlinx.coroutines.CancellationException"
+        cancellation_anchor = "import kotlinx.coroutines.launch\n"
+        old_request_block = (
+            "      val infosFromServer = sendRequest(file) ?: return@launch\n"
+            "      responseReceived(file, psiModCount, infosFromServer)\n"
+        )
+        new_request_block = (
+            "      // Dart patch (IJPL-265053): partial backport of IJPL-254103 (2cd728db) to catch failed\n"
+            "      // highlighting requests and release the dedup guard so a later getHighlightings() can retry.\n"
+            "      // Remove once the intellij-community sync source or minimum supported IDE includes 2cd728db (263+).\n"
+            "      try {\n"
+            "        val infosFromServer = sendRequest(file) ?: return@launch\n"
+            "        responseReceived(file, psiModCount, infosFromServer)\n"
+            "      }\n"
+            "      catch (e: CancellationException) {\n"
+            "        throw e\n"
+            "      }\n"
+            "      catch (e: Exception) {\n"
+            "        thisLogger().warn(\"LSP highlighting request failed for ${file.name}\", e)\n"
+            "      }\n"
+            "      finally {\n"
+            "        fileToPsiModCountWhenRequestSent.remove(file, psiModCount)\n"
+            "      }\n"
+        )
+        if logger_import not in cache_content:
+            if logger_anchor not in cache_content:
+                raise RuntimeError("Step #24: expected readAction import in LspHighlightingCache.kt")
+            cache_content = cache_content.replace(logger_anchor, f"{logger_anchor}{logger_import}\n", 1)
+        if cancellation_import not in cache_content:
+            if cancellation_anchor not in cache_content:
+                raise RuntimeError("Step #24: expected launch import in LspHighlightingCache.kt")
+            cache_content = cache_content.replace(cancellation_anchor, f"{cancellation_import}\n{cancellation_anchor}", 1)
+        if cache_content.count(old_request_block) != 1:
+            raise RuntimeError("Step #24: expected single sendRequest/responseReceived block in LspHighlightingCache.kt")
+        cache_content = cache_content.replace(old_request_block, new_request_block, 1)
+        with open(highlighting_cache_path, "w", encoding="utf-8") as f:
+            f.write(cache_content)
+
     print("Patch applied successfully!")
 
 def apply_implementation_navigation_backport(base_dir):
@@ -2018,7 +2070,7 @@ internal class LspGotoImplementationTarget(val psiFile: PsiFile, val offsetInFil
  * This element keeps the exact target offset, and navigation goes to it via [getTextOffset].
  */
 internal class LspImplementationTargetElement(private val targetPsiFile: PsiFile, private val targetOffset: Int) : FakePsiElement() {
-  override fun getParent(): PsiElement = targetPsiFile
+  override fun getParent(): PsiFile = targetPsiFile
   override fun getContainingFile(): PsiFile = targetPsiFile
   override fun getTextOffset(): Int = targetOffset
   override fun getTextRange(): TextRange = TextRange.from(targetOffset, 0)
