@@ -2070,7 +2070,7 @@ internal class LspGotoImplementationTarget(val psiFile: PsiFile, val offsetInFil
  * This element keeps the exact target offset, and navigation goes to it via [getTextOffset].
  */
 internal class LspImplementationTargetElement(private val targetPsiFile: PsiFile, private val targetOffset: Int) : FakePsiElement() {
-  override fun getParent(): PsiFile = targetPsiFile
+  override fun getParent(): PsiElement = targetPsiFile
   override fun getContainingFile(): PsiFile = targetPsiFile
   override fun getTextOffset(): Int = targetOffset
   override fun getTextRange(): TextRange = TextRange.from(targetOffset, 0)
