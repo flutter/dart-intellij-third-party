@@ -239,9 +239,9 @@ class DartLspNativeLaunchTest : BasePlatformTestCase() {
             assertTrue("Expected $expectedBuild in $canonicalExcluded", canonicalExcluded.contains(expectedBuild))
             assertFalse("packages folder must be omitted", canonicalExcluded.contains(expectedPackages))
 
-            // Helper is not wired into buildDartSection until #930.
+            // Bridge mode (the unit-test default) omits analysisExcludedFolders.
             val section = DartLspWorkspaceConfiguration.buildDartSection(project)
-            assertFalse("buildDartSection must not emit analysisExcludedFolders yet", section.has("analysisExcludedFolders"))
+            assertFalse("buildDartSection must not emit analysisExcludedFolders in Bridge mode", section.has("analysisExcludedFolders"))
         } finally {
             WriteAction.run<RuntimeException> { Disposer.dispose(undoEnable) }
         }

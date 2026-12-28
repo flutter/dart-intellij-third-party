@@ -8,11 +8,13 @@ package com.jetbrains.lang.dart.ide.refactoring
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.editor.Document
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Pair
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.dartlsp.api.Lsp4jServer
 import com.intellij.platform.dartlsp.api.LspServer
 import com.intellij.platform.dartlsp.api.LspServerDescriptor
+import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.platform.dartlsp.api.LspServerSupportProvider
 import com.intellij.refactoring.RefactoringBundle
@@ -302,9 +304,56 @@ class DartLspRefactoringHelperTest : DartCodeInsightFixtureTestCase() {
         }
     }
 
+    fun testFindRunningServerSkipsNonRunningServers() {
+        val crashedServer = createFakeLspServer(
+            onCodeAction = { emptyList() },
+            onExecuteCommand = {},
+            serverState = LspServerState.ShutdownUnexpectedly,
+        )
+        val initializingServer = createFakeLspServer(
+            onCodeAction = { emptyList() },
+            onExecuteCommand = {},
+            serverState = LspServerState.Initializing,
+        )
+        val runningServer = createFakeLspServer(
+            onCodeAction = { emptyList() },
+            onExecuteCommand = {},
+            serverState = LspServerState.Running,
+        )
+
+        assertNull(DartLspRefactoringHelper.findRunningServer(createProjectWithServers(listOf(crashedServer, initializingServer))))
+        assertSame(
+            runningServer,
+            DartLspRefactoringHelper.findRunningServer(createProjectWithServers(listOf(crashedServer, initializingServer, runningServer))),
+        )
+    }
+
+    private fun createProjectWithServers(servers: List<LspServer>): Project {
+        val manager = Proxy.newProxyInstance(
+            LspServerManager::class.java.classLoader,
+            arrayOf(LspServerManager::class.java),
+        ) { _, method, _ ->
+            if (method.name == "getServersForProvider") servers else null
+        } as LspServerManager
+        val delegate = project
+        return Proxy.newProxyInstance(
+            Project::class.java.classLoader,
+            arrayOf(Project::class.java),
+        ) { _, method, args ->
+            if (method.name == "getService" && args?.firstOrNull() == LspServerManager::class.java) {
+                manager
+            } else if (args == null) {
+                method.invoke(delegate)
+            } else {
+                method.invoke(delegate, *args)
+            }
+        } as Project
+    }
+
     private fun createFakeLspServer(
         onCodeAction: (CodeActionParams) -> List<Either<Command, CodeAction>>?,
         onExecuteCommand: (ExecuteCommandParams) -> Unit,
+        serverState: LspServerState = LspServerState.Running,
     ): LspServer {
         val textDocumentService = Proxy.newProxyInstance(
             TextDocumentService::class.java.classLoader,
@@ -348,7 +397,7 @@ class DartLspRefactoringHelperTest : DartCodeInsightFixtureTestCase() {
             override val providerClass: Class<out LspServerSupportProvider> = DartLspServerSupportProvider::class.java
             override val project = this@DartLspRefactoringHelperTest.project
             override val descriptor: LspServerDescriptor = serverDescriptor
-            override val state: LspServerState = LspServerState.Running
+            override val state: LspServerState = serverState
             override val initializeResult: InitializeResult = InitializeResult(
                 ServerCapabilities().apply {
                     setCodeActionProvider(true)
