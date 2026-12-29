@@ -61,6 +61,7 @@ import java.net.ServerSocket;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -228,10 +229,38 @@ final class PubServerService extends NetService {
 
     Analytics.updateEnvironment(commandLine);
 
-    final OSProcessHandler processHandler = new OSProcessHandler(commandLine);
+    final OSProcessHandler processHandler = startProcess(project, commandLine);
     processHandler.addProcessListener(new PubServeOutputListener(project, myServerReadyLock));
 
     return processHandler;
+  }
+
+  /**
+   * Starts the server's process, and first reports its session event: one per attempt, whether or not the process then
+   * starts. Static so that a test can call it: a unit test can't construct the service, which needs the IDE's built-in
+   * web server.
+   */
+  @VisibleForTesting
+  static @NotNull OSProcessHandler startProcess(@NotNull Project project, @NotNull GeneralCommandLine commandLine)
+    throws ExecutionException {
+    reportServerStart(project);
+    return new OSProcessHandler(commandLine);
+  }
+
+  /**
+   * Reports the session event of a server process that is about to be started. Never fails the start: a failure to report
+   * is swallowed (a cancellation is passed on).
+   */
+  private static void reportServerStart(@NotNull Project project) {
+    try {
+      Analytics.recordWebServeSession(project);
+    }
+    catch (CancellationException e) {
+      // (A ProcessCanceledException is one too.)
+      throw e;
+    }
+    catch (Exception ignored) {
+    }
   }
 
   @Override
