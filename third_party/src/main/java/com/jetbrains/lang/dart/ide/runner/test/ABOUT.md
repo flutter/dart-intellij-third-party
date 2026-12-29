@@ -10,7 +10,11 @@ SM test runner.
 ## Interface
 
 - `DartTestRunConfiguration` / `...Type` / `...Producer`: create test
-  configurations for a file, directory, group, or single test.
+  configurations for a file, directory, group, or single test. A test run
+  reports a session event with `id=tests` and `testScope` (`directory`,
+  `file` or `name`, from the configuration's scope), from
+  `DartTestRunConfiguration.getState` (see
+  [analytics](../../../analytics/ABOUT.md)). Never the test's name or a path.
 - `DartTestRunnerParameters`: extends `DartCommandLineRunnerParameters` with
   the test scope and name.
 - `DartTestRunningState`: extends `DartCommandLineRunningState` and runs
@@ -21,7 +25,8 @@ SM test runner.
   that is launched reports a session event with `id=tests_rerun`, from
   `DartTestRerunner.execute` (see [analytics](../../../analytics/ABOUT.md)):
   its run profile doesn't go through `DartTestRunConfiguration.getState`,
-  which reports a normal test run as `id=tests`.
+  which reports a normal test run as `id=tests`. A rerun's event has no
+  `testScope`.
 - `ui/DartTestConfigurationEditorForm`: the settings editor.
 
 ## Invariants
@@ -39,4 +44,5 @@ SM test runner.
 ## Verification
 
 - `com.jetbrains.lang.dart.ide.runner.test.DartTestRerunnerActionAnalyticsTest`
-  (the session events only; nothing else here has a dedicated unit test).
+  and `...DartTestSessionAnalyticsTest` (the session events only; nothing
+  else here has a dedicated unit test).
