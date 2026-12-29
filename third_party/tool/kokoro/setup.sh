@@ -1,12 +1,33 @@
 #!/bin/bash
 
+# Print the PIDs of a process's direct children. Git for Windows' bash has no
+# `pgrep`, so fall back to the PID and PPID columns of `ps -ef`.
+# Usage: child_pids <pid>
+child_pids() {
+  local parent="$1"
+  if command -v pgrep >/dev/null 2>&1; then
+    pgrep -P "$parent" 2>/dev/null
+  else
+    ps -ef 2>/dev/null | awk -v parent="$parent" '
+      NR == 1 {
+        for (i = 1; i <= NF; i++) {
+          if ($i == "PID") pid_col = i
+          if ($i == "PPID") ppid_col = i
+        }
+        next
+      }
+      pid_col && ppid_col && $ppid_col == parent { print $pid_col }
+    '
+  fi
+}
+
 # Send a signal to a process and all of its descendants.
 # Usage: kill_tree <signal> <pid>
 kill_tree() {
   local sig="$1"
   local pid="$2"
   local child
-  for child in $(pgrep -P "$pid" 2>/dev/null); do
+  for child in $(child_pids "$pid"); do
     kill_tree "$sig" "$child"
   done
   kill "-$sig" "$pid" 2>/dev/null || true

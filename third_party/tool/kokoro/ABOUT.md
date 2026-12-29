@@ -10,7 +10,7 @@ Kokoro CI automation scripts for environment setup, building plugin artifacts, a
 - `setup.sh`: Defines `setup()` (enables `set -e`/`pipefail`, prints `java --version`, exports IPv6-preferring `JAVA_OPTS`, runs `./gradlew --version`) and these helpers:
   - `run_gradle_with_retry [--max-retries N] [--timeout-secs N] [--delay-secs N] <gradle args>` (defaults: 2 retries, 1800 s per attempt, 15 s delay), used for every Gradle call. An attempt that exceeds the timeout is killed and counts as a failure (exit code 124), so it is retried. Any other exit code >= 128 means the command or the script was interrupted and is not retried.
   - `run_with_timeout <secs> <command...>` is a portable `timeout`, since macOS lacks coreutils. It kills the command's process tree and returns 124 on timeout. If the script receives SIGINT or SIGTERM meanwhile, it kills the command and returns 130 or 143.
-  - `kill_tree <signal> <pid>` signals a process and all of its descendants.
+  - `kill_tree <signal> <pid>` signals a process and all of its descendants. `child_pids <pid>` finds them with `pgrep`, or from `ps -ef` where `pgrep` is missing (Git for Windows' bash).
 
 ## Invariants
 - Executes in Kokoro CI environment with Gradle wrapper (`./gradlew`).
