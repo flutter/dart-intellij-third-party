@@ -51,11 +51,31 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   process starts (new projects, analysis-server restarts, later DTD and child-process starts) and a
   pending consent prompt. Processes that already started (the analysis server, the project DTD)
   keep the suppressed environment they started with.
-- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`):
+- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`,
+  or `Analytics.recordTestSession` for `tests`):
   `type` is `debug_session` for the Debug executor and `run_session` for any other, and `id`
   says what was started: `app`, `tests`, `remote` or `web` (reported from the run
   configuration's `getState`), or `tests_rerun` for Rerun Failed Tests (from
   `DartTestRerunner.execute`).
+  - A `tests` session also carries `testScope`, from the test configuration's scope:
+    `directory` (all in a folder, which may be the whole package), `file` (all in a file) or
+    `name` (a test group or a single test, by name). The key and the values are the Flutter
+    plugin's. Never the test's name or a path.
+    - `name` is a configuration made from a place inside a `test` or `group` call, a later
+      launch of that configuration, or one edited by hand. The place can be the caret (the
+      context menu or the Run shortcut), a node of the test tree, or the Flutter plugin's
+      gutter icon. The Dart plugin adds no gutter icons for tests, but the Flutter plugin's
+      also shows in a package that doesn't use Flutter when the project's Dart SDK is a Flutter
+      SDK's, and a click then launches a Dart test configuration (read from both plugins'
+      sources, not run). `testScope` doesn't say which of these started the run.
+    - Name or tag filters typed into the configuration's test runner options aren't reflected:
+      a `file` or `directory` session may run fewer tests than its scope says.
+    - With the registry flag `dart.projects.without.pubspec` and a target name, a `directory`
+      session runs that target, not the folder.
+    - It is the configuration's scope when the session is launched: a launch that then fails
+      (the process can't be started, say) has still reported it.
+    - `tests_rerun` has no `testScope`. A rerun always runs the failed tests by name, whatever
+      the scope of the run they came from.
   - A rerun has a run profile of its own, which doesn't go through the test configuration, so
     it is reported separately: test sessions are `tests` plus `tests_rerun`. Like the others,
     it is reported when it is launched, before its process starts, so a launch that then
