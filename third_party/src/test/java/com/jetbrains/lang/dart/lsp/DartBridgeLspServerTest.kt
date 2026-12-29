@@ -49,7 +49,7 @@ import com.jetbrains.lang.dart.ide.errorTreeView.DartProblemsView
 import org.dartlang.analysis.server.protocol.AnalysisError
 import org.dartlang.analysis.server.protocol.AnalysisErrorSeverity
 import org.dartlang.analysis.server.protocol.AnalysisErrorType
-import org.dartlang.analysis.server.protocol.Location as DasLocation
+import org.dartlang.analysis.server.protocol.Location
 import com.jetbrains.lang.dart.psi.DartClass
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
@@ -4171,7 +4171,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
                     val error = AnalysisError(
                         AnalysisErrorSeverity.ERROR,
                         AnalysisErrorType.SYNTACTIC_ERROR,
-                        DasLocation(file.path, 14, 6, 1, 15, 1, 21),
+                        Location(file.path, 14, 6, 1, 15, 1, 21),
                         "Undefined name 'broken'",
                         null,
                         "undefined_identifier",
@@ -4207,7 +4207,7 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         val error = AnalysisError(
             AnalysisErrorSeverity.ERROR,
             AnalysisErrorType.SYNTACTIC_ERROR,
-            DasLocation(file.path, 14, 6, 1, 15, 1, 21),
+            Location(file.path, 14, 6, 1, 15, 1, 21),
             "Undefined name 'broken'",
             null,
             "undefined_identifier",
