@@ -85,7 +85,9 @@ project-open startup activity, and the VFS/WorkspaceModel listeners that keep th
     doesn't wait for `pub get`.
   - `DartSettingsAnalyticsService.reportIfNeeded()` reports settings analytics
     (`Analytics.report(SettingsData)`) unless analytics are suppressed, once per session,
-    and any event waiting from `reportWhenUsable`.
+    and any event waiting from `reportWhenUsable`. The settings event carries the plugin's own
+    settings too, as fixed values read by `DartSettingsAnalytics.values` (see
+    [analytics](analytics/ABOUT.md)).
 - `DartFileListener` and `DartWorkspaceModelChangeListener` update the "Dart Packages" library.
   `DartWorkspaceModelChangeListener` also starts the DTD, and requests the settings event, when
   Dart support is enabled, or the Dart SDK library changes, after open. `DartPubActionBase` does

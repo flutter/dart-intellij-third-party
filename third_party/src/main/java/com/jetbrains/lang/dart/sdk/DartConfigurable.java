@@ -43,6 +43,7 @@ import com.intellij.util.ui.ColumnInfo;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalytics;
 import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
@@ -107,6 +108,10 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
   private static final String DART_LSP_EXPERIMENTAL_ENABLED = "dart.lsp.experimental.enabled";
   @VisibleForTesting
   static final String EXPERIMENTAL_LSP_FEATURES_SETTING_ID = "experimental_lsp_features";
+  @VisibleForTesting
+  static final String SDK_UPDATE_CHECK_SETTING_ID = "sdk_update_check";
+  @VisibleForTesting
+  static final String WEBDEV_PORT_SETTING_ID = "webdev_port";
 
   private final @NotNull Project myProject;
   private final boolean myShowModulesPanel;
@@ -363,6 +368,8 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
   public void apply() {
     final boolean initialExperimentalEnabled = isExperimentalLspFeaturesEnabled(myProject);
     final boolean currentExperimentalEnabled = myExperimentalLspFeaturesCheckBox.isSelected();
+    final DartSdkUpdateOption initialSdkUpdateOption = DartSdkUpdateOption.getDartSdkUpdateOption();
+    final int initialWebdevPort = getWebdevPort(myProject);
 
     final Runnable runnable = () -> {
       if (myEnableDartSupportCheckBox.isSelected()) {
@@ -402,6 +409,9 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
     reportExperimentalLspFeaturesChange(myProject, myEnableDartSupportCheckBox.isSelected(),
                                         initialExperimentalEnabled, currentExperimentalEnabled);
+    // Compared with what is stored now, so that only a change that was persisted is reported.
+    reportSdkUpdateCheckChange(myProject, initialSdkUpdateOption, DartSdkUpdateOption.getDartSdkUpdateOption());
+    reportWebdevPortChange(myProject, initialWebdevPort, getWebdevPort(myProject));
 
     if (myEnableDartSupportCheckBox.isSelected() && initialExperimentalEnabled != currentExperimentalEnabled) {
       DartBridgeLspServerManager bridgeManager = myProject.getService(DartBridgeLspServerManager.class);
@@ -576,6 +586,34 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
     if (sdk != null) {
       data.add(AnalyticsConstants.SDK_VERSION, sdk.getVersion());
     }
+    Analytics.report(data);
+  }
+
+  /**
+   * Reports a persisted change to "Check for SDK updates", with the option it was changed to (one of the
+   * {@code AnalyticsConstants.SDK_UPDATE_CHECK_*} values). Nothing is reported if the option is unchanged.
+   */
+  @VisibleForTesting
+  static void reportSdkUpdateCheckChange(@NotNull Project project,
+                                         @NotNull DartSdkUpdateOption previous,
+                                         @NotNull DartSdkUpdateOption current) {
+    if (previous == current) return;
+
+    final AnalyticsData data = new SettingsChangeData(SDK_UPDATE_CHECK_SETTING_ID, project);
+    data.add(AnalyticsConstants.SDK_UPDATE_CHECK, DartSettingsAnalytics.sdkUpdateCheckValue(current));
+    Analytics.report(data);
+  }
+
+  /**
+   * Reports a persisted change to the webdev port, with whether the new port is a custom one. Never the port. Nothing is
+   * reported if the port is unchanged.
+   */
+  @VisibleForTesting
+  static void reportWebdevPortChange(@NotNull Project project, int previousPort, int port) {
+    if (previousPort == port) return;
+
+    final AnalyticsData data = new SettingsChangeData(WEBDEV_PORT_SETTING_ID, project);
+    data.add(AnalyticsConstants.CUSTOM_WEBDEV_PORT, port != WEBDEV_PORT_DEFAULT);
     Analytics.report(data);
   }
 }

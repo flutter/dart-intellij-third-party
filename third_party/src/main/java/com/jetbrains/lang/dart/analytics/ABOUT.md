@@ -85,6 +85,46 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     (flutter/dart-intellij-third-party#962).
   - A tab that a rerun produced reruns that rerun: its own Rerun button, and auto-test, each
     report `tests_rerun` again, as they report `tests` again on a normal test tab.
+- The settings event (`type=settings`) also carries the plugin's own settings, read by
+  `DartSettingsAnalytics.values`. Fixed values only: never the SDK's path, the port or the line
+  length itself.
+  - `sdkUpdateCheck`: "Check for SDK updates" on the Dart settings page: `off`, `stable` or
+    `stable_and_dev`. Left out when the project's Dart SDK is part of a Flutter SDK, where the
+    page disables the check.
+    - `off` is often not the user's choice. The option is IDE-wide, and the Flutter plugin
+      sets it to off each time its own settings page is applied with a valid SDK (read from
+      the Flutter plugin's `FlutterSdkUtil`, not run). So in an IDE where that has happened,
+      the Dart projects that don't use a Flutter SDK report `off`, until the user turns the
+      check on again on the Dart page.
+  - `customWebdevPort`: whether the webdev port on that page isn't the default one.
+  - `insertDefaultArgValues`: "Insert default argument values" (Code Completion).
+  - `collapseParts` and `collapseGenericParameters`: the two Dart options of Code Folding.
+  - `closingLabelHints`, `typeHints` and `parameterNameHints` (`none`, `literal` or `all`): the
+    Dart checkboxes of Inlay Hints. `typeHints` is the parent checkbox only, not its five
+    options.
+  - `lineLength`: the Dart code style's line length, as `80`, `100`, `120` or `other`. It is
+    the IDE's setting, not the width the formatter ends up using: a `formatter.page_width` in
+    `analysis_options.yaml` overrides it, and a scheme edited by hand to hold no margin reports
+    `other` while the formatter uses its default.
+  - These are the values read when Dart support is first found usable in the project session,
+    just before the event is built (the wait for the analytics configuration comes between). A
+    change made later shows in the next session's event.
+  - The webdev port is per project, and the line length follows the project's code style
+    scheme. The rest are IDE-wide, so every project of an IDE session reports the same values
+    for them.
+  - A setting that can't be read is left out of the event.
+- Three settings of the Dart settings page report a `settings_change` event when a change to
+  them is applied (`DartConfigurable.apply`), with the value changed to:
+  `id=experimental_lsp_features` with `enabled` and `sdkVersion`, `id=sdk_update_check` with
+  `sdkUpdateCheck`, and `id=webdev_port` with `customWebdevPort` (a change from one custom port
+  to another reports `true` again). Only a value that was stored is reported. The page's other
+  changes (the SDK path, enabling Dart, the modules) report no such event.
+  - `sdk_update_check` counts changes applied on this page, not every change. The Flutter
+    plugin's write of `off` (above) reports nothing. And the page itself selects "stable and
+    dev" when the SDK path typed is a dev build's: with the check on, applying that reports
+    `stable_and_dev` though the user didn't touch the option.
+  - The settings on the platform's pages (completion, folding, inlay hints, code style) report
+    no change event: they show in the settings event only.
 - The Dart project wizard reports one `project_wizard` event (`id=dart_create`) per project or
   module it sets up, from `DartModuleBuilder` (the New Project / New Module wizard and the
   WebStorm-style generator both go through its `setupProject`):
