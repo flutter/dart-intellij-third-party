@@ -51,11 +51,31 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   process starts (new projects, analysis-server restarts, later DTD and child-process starts) and a
   pending consent prompt. Processes that already started (the analysis server, the project DTD)
   keep the suppressed environment they started with.
-- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`):
+- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`,
+  or `Analytics.recordTestSession` for `tests`):
   `type` is `debug_session` for the Debug executor and `run_session` for any other, and `id`
   says what was started: `app`, `tests`, `remote` or `web` (reported from the run
   configuration's `getState`), or `tests_rerun` for Rerun Failed Tests (from
   `DartTestRerunner.execute`).
+  - A `tests` session also carries `testScope`, from the test configuration's scope:
+    `directory` (all in a folder, which may be the whole package), `file` (all in a file) or
+    `name` (a test group or a single test, by name). The key and the values are the Flutter
+    plugin's. Never the test's name or a path.
+    - `name` is a configuration made from a place inside a `test` or `group` call, a later
+      launch of that configuration, or one edited by hand. The place can be the caret (the
+      context menu or the Run shortcut), a node of the test tree, or the Flutter plugin's
+      gutter icon. The Dart plugin adds no gutter icons for tests, but the Flutter plugin's
+      also shows in a package that doesn't use Flutter when the project's Dart SDK is a Flutter
+      SDK's, and a click then launches a Dart test configuration (read from both plugins'
+      sources, not run). `testScope` doesn't say which of these started the run.
+    - Name or tag filters typed into the configuration's test runner options aren't reflected:
+      a `file` or `directory` session may run fewer tests than its scope says.
+    - With the registry flag `dart.projects.without.pubspec` and a target name, a `directory`
+      session runs that target, not the folder.
+    - It is the configuration's scope when the session is launched: a launch that then fails
+      (the process can't be started, say) has still reported it.
+    - `tests_rerun` has no `testScope`. A rerun always runs the failed tests by name, whatever
+      the scope of the run they came from.
   - A rerun has a run profile of its own, which doesn't go through the test configuration, so
     it is reported separately: test sessions are `tests` plus `tests_rerun`. Like the others,
     it is reported when it is launched, before its process starts, so a launch that then
@@ -206,6 +226,34 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     refactoring that has problems.
   - `DartWebdevNotification`: the notification that the webdev server's output has errors or
     warnings. `Dart.webdev.open` is a click on "Open Dart Webdev Server".
+- The Dart Analysis tool window reports two more action events, from
+  [errorTreeView](../ide/errorTreeView/ABOUT.md), next to those of its toolbar and table actions
+  (`dart.problems.view.*`). Never a problem's message or a file name.
+  - `dart.problems.view.autoscrollToSource`, with `place=DartProblemsView` (the toolbar's, as
+    for its other actions): a click on the toolbar's autoscroll-to-source toggle (labelled
+    "Navigate with Single Click" on the 2026.1 platform), with `enabled`, the state it was
+    switched to. The toggle is the platform's own action and doesn't pass its event on, so the
+    place is a constant, not read from the click.
+  - `dart.problems.view.show`, with `place=DartAnalysisToolWindow` (not the toolbar's place):
+    the tool window went from hidden to visible. `toolWindowShown`, the callback it is reported
+    from, doesn't say why, so this is not a count of user opens. It is also reported when the
+    window is shown automatically, and when the user moves the window to another side, changes
+    its view mode or switches layouts (read from the 2026.1 platform, not run).
+  - The automatic show comes when the window's content is first created: usually soon after
+    the project opens, but it can be later in the session. The plugin re-opens the window if it
+    was visible when the project was closed, which is the default for a new project, and the
+    platform restores it from its saved layout (read from the 2026.1 platform, not run).
+  - The causes could be told apart later: `stateChanged` on the same listener has an event
+    type that names the operation (activated, made available, anchor or layout changed), though
+    not who asked for it. Which shows carry which type wasn't traced, and it isn't used here.
+  - A show that comes before the session's analytics configuration has resolved isn't sent,
+    and the automatic one can be that early. So automatic shows are counted only in part; how
+    large that part is isn't known (not measured).
+  - A user who never hides the window reports no show that they made themselves.
+  - "Open Dart Analysis" on the analysis-errors notification reports its own click
+    (`Dart.analysis.open`), and a show as well if the window was hidden. The Flutter plugin's
+    "View Issues" link on its "Reload not performed" notification opens this window too: that
+    is a show here, next to the Flutter plugin's own click event.
 - Following a file link in a console reports an action event with `place=DartConsole` and
   `id=Dart.console.openFile`, from `DartConsoleLinks` in [runner](../ide/runner/ABOUT.md): the
   links that `DartConsoleFilter` (`file:`, `dart:` and `package:` references) and

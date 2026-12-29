@@ -629,13 +629,26 @@ object Analytics {
 
   @JvmStatic
   fun recordRunOrDebugSession(mechanism: String, executor: Executor, project: Project?) {
-    val type = if (executor.id == DefaultDebugExecutor.EXECUTOR_ID) {
+    report(SessionData(sessionTypeFor(executor), mechanism, project))
+  }
+
+  /**
+   * Reports a test session ([AnalyticsConstants.MECHANISM_TESTS]) with which tests it runs: [testScope] is one of the
+   * `AnalyticsConstants.TEST_SCOPE_*` values. Never a test's name or a path.
+   */
+  @JvmStatic
+  fun recordTestSession(testScope: String, executor: Executor, project: Project?) {
+    val data = SessionData(sessionTypeFor(executor), AnalyticsConstants.MECHANISM_TESTS, project)
+    data.add(AnalyticsConstants.TEST_SCOPE, testScope)
+    report(data)
+  }
+
+  private fun sessionTypeFor(executor: Executor): String =
+    if (executor.id == DefaultDebugExecutor.EXECUTOR_ID) {
       AnalyticsConstants.DEBUG_SESSION_TYPE
     } else {
       AnalyticsConstants.RUN_SESSION_TYPE
     }
-    report(SessionData(type, mechanism, project))
-  }
 
   @JvmStatic
   fun updateEnvironment(commandLine: GeneralCommandLine) {
@@ -849,7 +862,7 @@ object AnalyticsConstants {
   val CUSTOM_NAME = BooleanValue("custom_name")
 
   /**
-   * The new value of a boolean setting reported by [SettingsChangeData].
+   * The new value of a boolean setting reported by [SettingsChangeData], or of a toggle reported as an action event.
    */
   @JvmField
   val ENABLED = BooleanValue("enabled")
@@ -908,6 +921,22 @@ object AnalyticsConstants {
 
   /** A rerun of a test run's failed tests ("Rerun Failed Tests"), which doesn't go through the test configuration. */
   const val MECHANISM_TESTS_RERUN = "tests_rerun"
+
+  /**
+   * Which tests a test session ([MECHANISM_TESTS]) runs: one of the `TEST_SCOPE_*` values. The key and the values are
+   * the Flutter plugin's, so that the two plugins' test sessions read alike.
+   */
+  @JvmField
+  val TEST_SCOPE = StringValue("testScope")
+
+  /** The tests of one file, filtered by name: a group or a single test. */
+  const val TEST_SCOPE_NAME = "name"
+
+  /** All the tests of a file. */
+  const val TEST_SCOPE_FILE = "file"
+
+  /** All the tests of a directory, which may be a whole package. */
+  const val TEST_SCOPE_DIRECTORY = "directory"
 }
 
 sealed class DataValue<T>(val name: String) {
