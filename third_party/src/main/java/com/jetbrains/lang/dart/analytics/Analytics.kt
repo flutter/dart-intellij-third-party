@@ -862,7 +862,7 @@ object AnalyticsConstants {
   val CUSTOM_NAME = BooleanValue("custom_name")
 
   /**
-   * The new value of a boolean setting reported by [SettingsChangeData].
+   * The new value of a boolean setting reported by [SettingsChangeData], or of a toggle reported as an action event.
    */
   @JvmField
   val ENABLED = BooleanValue("enabled")

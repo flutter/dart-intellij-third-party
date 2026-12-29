@@ -32,6 +32,7 @@ import com.intellij.util.OpenSourceUtil;
 import com.intellij.util.SmartList;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.analyzer.DartFileInfo;
@@ -64,6 +65,10 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
   public static final String OPEN_SERVER_SETTINGS_ACTION_ID = ID_PREFIX + ".openServerSettings";
   public static final String APPLY_FIX_ACTION_ID = ID_PREFIX + ".applyFix";
   public static final String GROUP_BY_SEVERITY_ACTION_ID = ID_PREFIX + ".groupBySeverity";
+  public static final String AUTOSCROLL_TO_SOURCE_ACTION_ID = ID_PREFIX + ".autoscrollToSource";
+
+  /** The place of the toolbar, and so of the analytics events of its actions. */
+  private static final String TOOLBAR_PLACE = "DartProblemsView";
 
   private static final LayeredIcon DART_ERRORS_ICON;
   private static final LayeredIcon DART_WARNINGS_ICON;
@@ -267,7 +272,7 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
     group.addAction(new FilterProblemsAction());
     group.addSeparator();
 
-    ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DartProblemsView", group, false);
+    ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar(TOOLBAR_PLACE, group, false);
     toolbar.setTargetComponent(myTable);
     return toolbar.getComponent();
   }
@@ -302,6 +307,11 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
       @Override
       protected void setAutoScrollMode(boolean autoScrollToSource) {
         myPresentationHelper.setAutoScrollToSource(autoScrollToSource);
+        // Only the toggle below calls this, on a click (read from the 2026.1 platform). It doesn't pass its event on, so the
+        // place is the toolbar's, as a constant.
+        final AnalyticsData data = AnalyticsData.forAction(AUTOSCROLL_TO_SOURCE_ACTION_ID, TOOLBAR_PLACE, myProject);
+        data.add(AnalyticsConstants.ENABLED, autoScrollToSource);
+        Analytics.report(data);
       }
     };
 
