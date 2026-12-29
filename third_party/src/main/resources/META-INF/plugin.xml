@@ -19,9 +19,13 @@
   ]]></description>
   <vendor url="https://google.com">Google</vendor>
   <category>Languages</category>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.modules.lang</depends>
   <depends>com.intellij.modules.xml</depends>
+  <depends>com.intellij.modules.xdebugger</depends>
   <depends optional="true" config-file="dart-yaml.xml">org.jetbrains.plugins.yaml</depends>
   <depends optional="true" config-file="dart-copyright.xml">com.intellij.copyright</depends>
+  <include href="/dart-lsp-impl.xml"/>
 
   <resource-bundle>messages.DartBundle</resource-bundle>
 
@@ -31,7 +35,7 @@
   </extensionPoints>
 
   <extensions defaultExtensionNs="com.intellij">
-    <moveFileHandler implementation="com.jetbrains.lang.dart.ide.refactoring.moveFile.DartServerMoveDartFileHandler"/>
+    <errorHandler implementation="com.intellij.diagnostic.JetBrainsMarketplaceErrorReportSubmitter"/>
     <fileType name="Dart" extensions="dart" language="Dart" implementationClass="com.jetbrains.lang.dart.DartFileType" fieldName="INSTANCE"/>
     <lang.syntaxHighlighter language="Dart" implementationClass="com.jetbrains.lang.dart.highlight.DartSyntaxHighlighter"/>
     <highlightErrorFilter implementation="com.jetbrains.lang.dart.highlight.DartHighlightingErrorFilter"/>
@@ -49,8 +53,7 @@
     <enterBetweenBracesDelegate language="Dart"  implementationClass="com.intellij.codeInsight.editorActions.enter.EnterBetweenBracesAndBracketsDelegate"/>
     <lang.lineWrapStrategy language="Dart" implementationClass="com.jetbrains.lang.dart.ide.editor.DartLineWrapPositionStrategy"/>
     <stripTrailingSpacesFilterFactory implementation="com.jetbrains.lang.dart.ide.editor.DartStripTrailingSpacesFilterFactory"/>
-    <copyPastePostProcessor implementation="com.jetbrains.lang.dart.ide.editor.DartCopyPasteProcessor"/>
-    <autoImportOptionsProvider instance="com.jetbrains.lang.dart.ide.editor.DartAutoImportOptionsProvider"/>
+    <copyPastePreProcessor implementation="com.jetbrains.lang.dart.ide.editor.DartDocLineCommentCopyPastePreProcessor" order="last"/>
 
     <multiHostInjector implementation="com.jetbrains.lang.dart.injection.DartMultiHostInjector"/>
 
@@ -72,9 +75,6 @@
     <psi.referenceContributor language="Dart" implementation="com.jetbrains.lang.dart.psi.DartReferenceContributor"/>
     <psi.referenceContributor language="XML" implementation="com.jetbrains.lang.dart.psi.DartReferenceContributor"/>
     <xml.xmlTypedHandlersAdditionalSupport implementation="com.jetbrains.lang.dart.xml.DartXmlTypedHandlersAdditionalSupport" />
-    <include.provider implementation="com.jetbrains.lang.dart.psi.DartPackageAwareFileIncludeProvider" order="first"/>
-    <typeHierarchyProvider language="Dart" implementationClass="com.jetbrains.lang.dart.ide.hierarchy.type.DartTypeHierarchyProvider"/>
-    <callHierarchyProvider language="Dart" implementationClass="com.jetbrains.lang.dart.ide.hierarchy.call.DartCallHierarchyProvider"/>
     <methodHierarchyProvider language="Dart" implementationClass="com.jetbrains.lang.dart.ide.hierarchy.method.DartMethodHierarchyProvider"/>
     <lang.elementManipulator forClass="com.jetbrains.lang.dart.psi.DartUriElement"
                              implementationClass="com.jetbrains.lang.dart.psi.impl.DartUriElementBase$DartUriElementManipulator"/>
@@ -83,13 +83,11 @@
     <lang.refactoringSupport language="Dart"
                              implementationClass="com.jetbrains.lang.dart.ide.refactoring.DartRefactoringSupportProvider"/>
 
-    <codeInsight.parameterInfo language="Dart"
-                               implementationClass="com.jetbrains.lang.dart.ide.info.DartParameterInfoHandler"/>
-
     <langCodeStyleSettingsProvider implementation="com.jetbrains.lang.dart.ide.formatter.settings.DartLanguageCodeStyleSettingsProvider"/>
     <lang.importOptimizer language="Dart" implementationClass="com.jetbrains.lang.dart.ide.imports.DartImportOptimizer"/>
 
     <renameHandler implementation="com.jetbrains.lang.dart.ide.refactoring.DartServerRenameHandler"/>
+    <renamePsiElementProcessor implementation="com.jetbrains.lang.dart.ide.refactoring.DartLspRenamePsiElementProcessor" order="first"/>
     <inlineActionHandler implementation="com.jetbrains.lang.dart.ide.refactoring.DartInlineHandler"/>
 
     <codeInsight.lineMarkerProvider language="Dart" implementationClass="com.jetbrains.lang.dart.ide.marker.DartMethodLineMarkerProvider"/>
@@ -112,6 +110,7 @@
 
     <fileBasedIndex implementation="com.jetbrains.lang.dart.ide.index.DartImportAndExportIndex"/>
     <fileBasedIndex implementation="com.jetbrains.lang.dart.ide.index.DartPartUriIndex"/>
+    <fileBasedIndex implementation="com.jetbrains.lang.dart.ide.index.DartPartOfIndex"/>
     <fileBasedIndex implementation="com.jetbrains.lang.dart.ide.index.DartClassIndex"/>
     <fileBasedIndex implementation="com.jetbrains.lang.dart.ide.index.DartLibraryIndex"/>
     <fileBasedIndex implementation="com.jetbrains.lang.dart.ide.index.DartComponentIndex"/>
@@ -153,13 +152,63 @@
        implementationClass="com.jetbrains.lang.dart.ide.template.postfix.DartPostfixTemplateProvider"/>
 
     <codeInsight.declarativeInlayProvider language="Dart"
-                                          implementationClass="com.jetbrains.lang.dart.hints.DartInlayHintsProvider"
+                                          implementationClass="com.jetbrains.lang.dart.hints.DartClosingLabelsInlayHintsProvider"
                                           isEnabledByDefault="true"
                                           group="OTHER_GROUP"
                                           providerId="dart.closing.labels"
                                           bundle="messages.DartBundle"
                                           nameKey="dart.inlay.hints.closing.labels.name"
                                           descriptionKey="dart.inlay.hints.closing.labels.description">
+    </codeInsight.declarativeInlayProvider>
+
+    <codeInsight.declarativeInlayProvider language="Dart"
+                                          implementationClass="com.jetbrains.lang.dart.hints.DartParameterNamesInlayHintsProvider"
+                                          isEnabledByDefault="false"
+                                          group="PARAMETERS_GROUP"
+                                          providerId="dart.parameter.names"
+                                          bundle="messages.DartBundle"
+                                          nameKey="dart.inlay.hints.parameter.names.name"
+                                          descriptionKey="dart.inlay.hints.parameter.names.description">
+      <option optionId="dart.parameter.names.only.literal"
+              enabledByDefault="false"
+              bundle="messages.DartBundle"
+              nameKey="dart.inlay.hints.parameter.names.only.literal.name"
+              descriptionKey="dart.inlay.hints.parameter.names.only.literal.description"/>
+    </codeInsight.declarativeInlayProvider>
+
+    <codeInsight.declarativeInlayProvider language="Dart"
+                                          implementationClass="com.jetbrains.lang.dart.hints.DartTypesInlayHintsProvider"
+                                          isEnabledByDefault="false"
+                                          group="TYPES_GROUP"
+                                          providerId="dart.types"
+                                          bundle="messages.DartBundle"
+                                          nameKey="dart.inlay.hints.types.name"
+                                          descriptionKey="dart.inlay.hints.types.description">
+      <option optionId="dart.types.variable"
+              enabledByDefault="true"
+              bundle="messages.DartBundle"
+              nameKey="dart.inlay.hints.types.variable.name"
+              descriptionKey="dart.inlay.hints.types.variable.description"/>
+      <option optionId="dart.types.return"
+              enabledByDefault="true"
+              bundle="messages.DartBundle"
+              nameKey="dart.inlay.hints.types.return.name"
+              descriptionKey="dart.inlay.hints.types.return.description"/>
+      <option optionId="dart.types.parameter"
+              enabledByDefault="true"
+              bundle="messages.DartBundle"
+              nameKey="dart.inlay.hints.types.parameter.name"
+              descriptionKey="dart.inlay.hints.types.parameter.description"/>
+      <option optionId="dart.types.type.arguments"
+              enabledByDefault="true"
+              bundle="messages.DartBundle"
+              nameKey="dart.inlay.hints.types.type.arguments.name"
+              descriptionKey="dart.inlay.hints.types.type.arguments.description"/>
+      <option optionId="dart.types.dot.shorthand"
+              enabledByDefault="true"
+              bundle="messages.DartBundle"
+              nameKey="dart.inlay.hints.types.dot.shorthand.name"
+              descriptionKey="dart.inlay.hints.types.dot.shorthand.description"/>
     </codeInsight.declarativeInlayProvider>
 
     <lang.surroundDescriptor language="Dart"
@@ -170,6 +219,7 @@
     <gotoClassContributor implementation="com.jetbrains.lang.dart.ide.DartClassContributor"/>
     <gotoSymbolContributor implementation="com.jetbrains.lang.dart.ide.DartSymbolContributor"/>
 
+    <completion.contributor language="Dart" implementationClass="com.jetbrains.lang.dart.ide.completion.DartPsiCompletionContributor" order="first"/>
     <completion.contributor language="Dart" implementationClass="com.jetbrains.lang.dart.ide.completion.DartServerCompletionContributor"/>
     <gotoDeclarationHandler implementation="com.jetbrains.lang.dart.ide.completion.DartGotoDeclarationHandler"/>
     <lookup.charFilter implementation="com.jetbrains.lang.dart.ide.completion.DartCharFilter"/>
@@ -182,6 +232,8 @@
     <lang.findUsagesProvider language="Dart" implementationClass="com.jetbrains.lang.dart.ide.findUsages.DartFindUsagesProvider"/>
     <usageTypeProvider implementation="com.jetbrains.lang.dart.ide.findUsages.DartUsageTypeProvider"/>
     <findUsagesHandlerFactory implementation="com.jetbrains.lang.dart.ide.findUsages.DartServerFindUsagesHandlerFactory"/>
+    <!-- Transitional LSP migration hook: suppresses legacy PSI search target candidates when LSP references are active -->
+    <targetElementEvaluator language="Dart" implementationClass="com.jetbrains.lang.dart.ide.findUsages.DartTargetElementEvaluator"/>
     <fileStructureGroupRuleProvider implementation="com.jetbrains.lang.dart.ide.findUsages.DartUnitMemberGroupRuleProvider"/>
     <fileStructureGroupRuleProvider implementation="com.jetbrains.lang.dart.ide.findUsages.DartClassMemberGroupRuleProvider"/>
     <elementDescriptionProvider implementation="com.jetbrains.lang.dart.psi.DartElementDescriptionProvider"/>
@@ -243,6 +295,8 @@
 
     <notificationGroup id="Dart Support" displayType="BALLOON"
                        bundle="messages.DartBundle" key="notification.group.dart.support"/>
+    <notificationGroup id="Dart SDK Update" displayType="STICKY_BALLOON"
+                       bundle="messages.DartBundle" key="notification.group.dart.sdk.update"/>
     <notificationGroup id="Dart Analysis" displayType="TOOL_WINDOW" toolWindowId="Dart Analysis" isLogByDefault="false"
                        bundle="messages.DartBundle" key="notification.group.dart.analysis"/>
     <notificationGroup id="Dart Webdev" displayType="TOOL_WINDOW" toolWindowId="Dart Webdev" isLogByDefault="false"
@@ -261,6 +315,8 @@
     <registryKey key="dart.server.vm.options" defaultValue="" description="Dart VM options to use when starting Dart Analysis Server process"/>
     <registryKey key="dart.server.additional.arguments" defaultValue="" description="Dart Analysis Server command line arguments"/>
     <registryKey key="dart.projects.without.pubspec" defaultValue="false" description="For special internal Dart projects only"/>
+    
+    <platform.dartlsp.serverSupportProvider implementation="com.jetbrains.lang.dart.lsp.DartLspServerSupportProvider"/>
   </extensions>
 
   <extensions defaultExtensionNs="org.jetbrains">
@@ -268,10 +324,24 @@
   </extensions>
 
 
+  <applicationListeners>
+    <listener class="com.jetbrains.lang.dart.lsp.DartLspApplicationCodeStyleListener"
+              topic="com.intellij.psi.codeStyle.CodeStyleSettingsListener"/>
+    <listener class="com.jetbrains.lang.dart.analytics.DartNavigationActionListener"
+              topic="com.intellij.openapi.actionSystem.ex.AnActionListener"/>
+  </applicationListeners>
+
   <projectListeners>
+    <listener class="com.jetbrains.lang.dart.lsp.DartLspProjectCodeStyleListener"
+              topic="com.intellij.psi.codeStyle.CodeStyleSettingsListener"/>
     <listener class="com.jetbrains.lang.dart.DartWorkspaceModelChangeListener" topic="com.intellij.platform.backend.workspace.WorkspaceModelChangeListener"/>
+    <listener class="com.jetbrains.lang.dart.DartEditorListener"
+              topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
     <listener class="com.jetbrains.lang.dart.ide.errorTreeView.DartAnalysisToolWindowFactory$DartToolWindowManagerListener"
               topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener"/>
+    <!-- Reports uses of the Dart live templates (analytics). -->
+    <listener class="com.jetbrains.lang.dart.ide.template.DartLiveTemplateListener"
+              topic="com.intellij.codeInsight.template.TemplateManagerListener"/>
   </projectListeners>
 
   <actions>

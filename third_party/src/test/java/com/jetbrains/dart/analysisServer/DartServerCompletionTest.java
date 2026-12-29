@@ -6,6 +6,7 @@ import com.intellij.codeInsight.lookup.Lookup;
 import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupEx;
 import com.intellij.codeInsight.lookup.LookupManager;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.CodeInsightFixtureTestCase;
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl;
 import com.intellij.util.containers.ContainerUtil;
@@ -19,7 +20,12 @@ public class DartServerCompletionTest extends CodeInsightFixtureTestCase {
   public void setUp() throws Exception {
     super.setUp();
     DartTestUtils.configureDartSdk(myModule, myFixture.getTestRootDisposable(), true);
-    DartAnalysisServerService.getInstance(getProject()).serverReadyForRequest();
+    final DartAnalysisServerService das = DartAnalysisServerService.getInstance(getProject());
+    das.serverReadyForRequest();
+    // DartServerCompletionContributor picks completion.getSuggestions2 based on the version from server.connected. Without it,
+    // completion falls back to a request that current SDKs reject, and the lookup is empty (#857). Fail fast with a clear message.
+    PlatformTestUtil.waitWithEventsDispatching("Dart Analysis Server didn't report its version (server.connected)",
+                                               () -> !das.getServerVersion().isEmpty(), 30);
     myFixture.setTestDataPath(DartTestUtils.BASE_TEST_DATA_PATH + getBasePath());
     ((CodeInsightTestFixtureImpl)myFixture).canChangeDocumentDuringHighlighting(true);
   }
@@ -192,22 +198,6 @@ public class DartServerCompletionTest extends CodeInsightFixtureTestCase {
   // TODO(jwren) revisit to fix or remove
 //  public void testNotYetImportedClass() {
 //    doTest();
-//  }
-
-  // TODO(jwren) revisit to fix or remove
-//  public void testExistingImports() {
-//    myFixture.configureByFiles(getTestName(false) + ".dart", "ExistingImportLibrary.dart");
-//    myFixture.doHighlighting();
-//    myFixture.complete(CompletionType.BASIC);
-//    final LookupEx activeLookup = LookupManager.getActiveLookup(getEditor());
-//    assertNotNull(activeLookup);
-//    final List<LookupElement> matches = ContainerUtil.findAll(
-//      activeLookup.getItems(), element -> element.getLookupString().equals("Process"));
-//    // Since we've already imported ExistingImportLibrary.dart which re-exports Process, we should only have one suggestion for it.
-//    assertEquals(1, matches.size());
-//    activeLookup.setCurrentItem(matches.get(0));
-//    myFixture.finishLookup(Lookup.NORMAL_SELECT_CHAR);
-//    myFixture.checkResultByFile(getTestName(false) + ".after.dart");
 //  }
 
   // TODO(jwren) revisit to fix or remove

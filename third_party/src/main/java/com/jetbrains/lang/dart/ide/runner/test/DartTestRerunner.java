@@ -9,9 +9,10 @@ import com.intellij.execution.runners.ExecutionEnvironment;
 import com.intellij.execution.runners.ProgramRunner;
 import com.intellij.execution.testframework.AbstractTestProxy;
 import com.intellij.execution.testframework.sm.runner.SMTestProxy;
-import com.intellij.execution.testframework.sm.runner.states.TestStateInfo.Magnitude;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.util.text.StringUtil;
+import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -32,6 +33,9 @@ public class DartTestRerunner implements RunProfileState {
 
   @Override
   public @Nullable ExecutionResult execute(Executor executor, @NotNull ProgramRunner<?> runner) throws ExecutionException {
+    // A rerun doesn't go through DartTestRunConfiguration.getState(), which reports the session of a normal test run. It is
+    // reported here, not from its profile's getState(): DartRunner asks a Debug rerun for its state and then doesn't run it.
+    Analytics.recordRunOrDebugSession(AnalyticsConstants.MECHANISM_TESTS_RERUN, executor, environment.getProject());
     DartTestRunningState state = new DartTestRunningState(environment);
     DartTestRunnerParameters params = state.getParameters();
     params.setScope(DartTestRunnerParameters.Scope.MULTIPLE_NAMES);
@@ -49,13 +53,14 @@ public class DartTestRerunner implements RunProfileState {
     for (AbstractTestProxy test : failedTests) {
       assert test instanceof SMTestProxy : test.getClass().getName();
 
-      final Magnitude magnitude = ((SMTestProxy)test).getMagnitudeInfo();
-      if (test.getParent() != null &&
-          !((SMTestProxy)test).isSuite() &&
-          test.isLeaf() &&
-          (magnitude == Magnitude.FAILED_INDEX || magnitude == Magnitude.ERROR_INDEX || magnitude == Magnitude.TERMINATED_INDEX)) {
+      SMTestProxy smTest = (SMTestProxy)test;
+
+      if (smTest.getParent() != null &&
+          !smTest.isSuite() &&
+          smTest.isLeaf() &&
+          (smTest.isDefect() || smTest.isInterrupted())) {
         if (!buf.isEmpty()) buf.append('|');
-        buf.append(buildFullTestName(test));
+        buf.append(buildFullTestName(smTest));
       }
     }
     return buf.toString();

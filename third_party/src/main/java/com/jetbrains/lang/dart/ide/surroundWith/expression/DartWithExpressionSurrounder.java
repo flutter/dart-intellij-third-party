@@ -7,6 +7,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.util.IncorrectOperationException;
+import com.jetbrains.lang.dart.ide.surroundWith.DartSurroundWithAnalytics;
 import com.jetbrains.lang.dart.psi.DartExpression;
 import com.jetbrains.lang.dart.util.DartElementGenerator;
 import org.jetbrains.annotations.NotNull;
@@ -36,6 +37,7 @@ public abstract class DartWithExpressionSurrounder implements Surrounder {
 
     final PsiElement replace = source.replace(parenthExprNode);
     final int endOffset = replace.getTextRange().getEndOffset();
+    DartSurroundWithAnalytics.reportSurrounded(this, project);
     return TextRange.create(endOffset, endOffset);
   }
 

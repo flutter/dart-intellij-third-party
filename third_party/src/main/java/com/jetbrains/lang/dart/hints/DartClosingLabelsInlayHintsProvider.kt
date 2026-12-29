@@ -1,0 +1,32 @@
+package com.jetbrains.lang.dart.hints
+
+import com.intellij.codeInsight.hints.declarative.*
+import com.intellij.openapi.editor.Editor
+import com.intellij.psi.PsiFile
+import com.jetbrains.lang.dart.lsp.DartLspClosingLabelsService
+
+class DartClosingLabelsInlayHintsProvider : InlayHintsProvider {
+  companion object {
+    const val PROVIDER_ID: String = "dart.closing.labels"
+  }
+
+  override fun createCollector(file: PsiFile, editor: Editor): InlayHintsCollector = object : OwnBypassCollector {
+    override fun collectHintsForFile(file: PsiFile, sink: InlayTreeSink) {
+      val virtualFile = file.virtualFile ?: return
+      val project = file.project
+
+      val lspClosingLabels = DartLspClosingLabelsService.getInstance(project).getClosingLabels(virtualFile)
+      lspClosingLabels.forEach { item ->
+        val label = item.label ?: return@forEach
+        val line = item.range?.end?.line ?: return@forEach
+        if (line in 0 until editor.document.lineCount) {
+          sink.addPresentation(
+            position = EndOfLinePosition(line),
+            hintFormat = HintFormat.default) {
+            text(label)
+          }
+        }
+      }
+    }
+  }
+}

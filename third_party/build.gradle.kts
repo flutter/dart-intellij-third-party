@@ -1,18 +1,73 @@
+import java.io.Serializable
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import org.gradle.api.logging.Logging
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.changelog.Changelog
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.intellij.platform.gradle.models.ProductRelease
 import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
-// Specify UTF-8 for all compilations so we avoid Windows-1252.
+class VerboseTestListener : TestListener, Serializable {
+    override fun beforeSuite(suite: TestDescriptor) {}
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
+    override fun beforeTest(testDescriptor: TestDescriptor) {}
+    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
+        val elapsed = result.endTime - result.startTime
+        Logging.getLogger(Test::class.java).lifecycle("took ${elapsed}ms")
+    }
+}
+
+// Read javaVersion from gradle.properties
+val javaVersionStr = providers.gradleProperty("javaVersion").get()
+val javaVersionInt = javaVersionStr.toInt()
+val kotlinJvmTarget = JvmTarget.fromTarget(javaVersionStr)
+val javaVer = JavaVersion.toVersion(javaVersionStr)
+
+// The plugin runs on the Kotlin standard library bundled with the IDE, so compile against the
+// stdlib API of the oldest supported IDE (pluginSinceBuild). Without this, the API level rises
+// with every Kotlin bump and the compiler can emit calls the oldest IDE can't resolve: Kotlin
+// 2.5 references kotlin.coroutines.jvm.internal.TailCallAsyncStackTraceEntryKt, which 2025.3
+// lacks (https://github.com/flutter/flutter-intellij/issues/9305).
+// Bundled versions: https://plugins.jetbrains.com/docs/intellij/using-kotlin.html
+val kotlinApiVersionForSinceBuild = mapOf(
+    "253" to KotlinVersion.KOTLIN_2_2, // 2025.3 bundles 2.2.20
+    "261" to KotlinVersion.KOTLIN_2_3, // 2026.1 bundles 2.3.x
+)
+val pluginSinceBuild = providers.gradleProperty("pluginSinceBuild").get()
+// Key on the branch so a full build number (for example 253.28294) also matches.
+val pluginSinceBranch = pluginSinceBuild.substringBefore('.')
+val kotlinApiVersion = kotlinApiVersionForSinceBuild[pluginSinceBranch]
+    ?: error("No Kotlin API version for pluginSinceBuild=$pluginSinceBuild (branch $pluginSinceBranch). Add the stdlib version bundled with that IDE to kotlinApiVersionForSinceBuild.")
+
 allprojects {
     tasks.withType<JavaCompile> {
+        // Specify UTF-8 for all compilations so we avoid Windows-1252.
         options.encoding = "UTF-8"
+        // Enforce the target bytecode version and standard library API level across all Java compilation tasks.
+        options.release.set(javaVersionInt)
+    }
+    tasks.withType<KotlinCompile> {
+        compilerOptions {
+            // Same as above, but for kotlin.
+            jvmTarget.set(kotlinJvmTarget)
+            apiVersion.set(kotlinApiVersion)
+        }
     }
     tasks.withType<Test> {
         systemProperty("file.encoding", "UTF-8")
+        if (providers.gradleProperty("verboseTests").isPresent) {
+            addTestListener(VerboseTestListener())
+        }
     }
 }
 
@@ -62,11 +117,10 @@ intellijPlatform {
 
         ideaVersion {
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
-            untilBuild = providers.gradleProperty("pluginUntilBuild")
         }
 
         println("plugin version: ${version.get()}")
-        println("ideaVersion: ${ideaVersion.sinceBuild.get()} to ${ideaVersion.untilBuild.orNull}")
+        println("ideaVersion: ${this.ideaVersion.sinceBuild.get()} and above")
 
         changeNotes = provider {
             project.changelog.renderItem(project.changelog.getLatest(), Changelog.OutputType.HTML)
@@ -77,10 +131,13 @@ intellijPlatform {
             VerifyPluginTask.FailureLevel.COMPATIBILITY_WARNINGS,
             VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
             //            VerifyPluginTask.FailureLevel.DEPRECATED_API_USAGES,
-            VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
+            // TODO: Re-enable once copied platform-lsp sources (LspCodeVisionProvider.computeForEditor)
+            // are removed (when minimum supported version is 2026.2+) and SimpleListCellRenderer.create
+            // usages are updated. New usages in non-vendored code are still caught by check_verifier_baselines.sh.
+            //            VerifyPluginTask.FailureLevel.SCHEDULED_FOR_REMOVAL_API_USAGES,
             //            VerifyPluginTask.FailureLevel.EXPERIMENTAL_API_USAGES,
             //            VerifyPluginTask.FailureLevel.INTERNAL_API_USAGES,
-            VerifyPluginTask.FailureLevel.OVERRIDE_ONLY_API_USAGES,
+            //            VerifyPluginTask.FailureLevel.OVERRIDE_ONLY_API_USAGES,
             VerifyPluginTask.FailureLevel.NON_EXTENDABLE_API_USAGES,
             VerifyPluginTask.FailureLevel.PLUGIN_STRUCTURE_WARNINGS,
             VerifyPluginTask.FailureLevel.MISSING_DEPENDENCIES,
@@ -100,20 +157,28 @@ sourceSets {
         java {
             srcDir("gen")
             srcDir("thirdPartySrc/analysisServer")
-            srcDir("thirdPartySrc/vmServiceDrivers")
+            srcDir("thirdPartySrc/platform-lsp/src")
+        }
+        resources {
+            srcDir("thirdPartySrc/platform-lsp/resources")
         }
     }
 }
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        jvmTarget.set(kotlinJvmTarget)
     }
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    toolchain {
+        // Dynamically use the running JVM version for the toolchain so Gradle does not search for or download a
+        // specific JDK on CI or locally. (if we set this to a specific version, it's likely to break dev build.)
+        languageVersion.set(JavaLanguageVersion.of(JavaVersion.current().majorVersion))
+    }
+    sourceCompatibility = javaVer
+    targetCompatibility = javaVer
 }
 
 dependencies {
@@ -206,6 +271,21 @@ tasks.named("runTarget") {
 tasks {
 
     test {
+        if (providers.gradleProperty("verboseTests").isPresent) {
+            testLogging {
+                events(
+                    TestLogEvent.STARTED,
+                    TestLogEvent.PASSED,
+                    TestLogEvent.FAILED,
+                    TestLogEvent.SKIPPED,
+                )
+                exceptionFormat = TestExceptionFormat.FULL
+                showExceptions = true
+                showCauses = true
+                showStackTraces = true
+            }
+        }
+
         var showDartHomeWarning = false
         val dartSdkPath = System.getenv("DART_HOME")
         if (dartSdkPath != null) {
@@ -253,7 +333,6 @@ tasks {
     printProductsReleases {
         channels = listOf(ProductRelease.Channel.RELEASE, ProductRelease.Channel.EAP)
         types = listOf(IntelliJPlatformType.IntellijIdeaCommunity, IntelliJPlatformType.IntellijIdeaUltimate, IntelliJPlatformType.AndroidStudio)
-        untilBuild = provider { null }
         doLast {
             println()
             println("Mapping printProductsReleases output to ideV:")

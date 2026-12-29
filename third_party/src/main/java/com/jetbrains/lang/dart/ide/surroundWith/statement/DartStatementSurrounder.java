@@ -9,6 +9,7 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiParserFacade;
 import com.intellij.util.IncorrectOperationException;
+import com.jetbrains.lang.dart.ide.surroundWith.DartSurroundWithAnalytics;
 import com.jetbrains.lang.dart.util.DartElementGenerator;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -53,6 +54,7 @@ public abstract class DartStatementSurrounder implements Surrounder {
 
     afterAdd(elementToAdd);
     int endOffset = cleanUpAndGetPlaceForCaret(surrounder);
+    DartSurroundWithAnalytics.reportSurrounded(this, project);
     return TextRange.create(endOffset, endOffset);
   }
 

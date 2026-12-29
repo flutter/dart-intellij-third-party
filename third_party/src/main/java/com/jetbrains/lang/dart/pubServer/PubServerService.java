@@ -19,6 +19,7 @@ import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.logging.PluginLogger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.popup.Balloon;
+import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -26,6 +27,7 @@ import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.util.Consumer;
 import com.intellij.util.net.NetKt;
 import com.jetbrains.lang.dart.DartBundle;
+import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
 import com.jetbrains.lang.dart.ide.actions.DartPubActionBase;
 import com.jetbrains.lang.dart.ide.runner.DartConsoleFilter;
 import com.jetbrains.lang.dart.ide.runner.DartRelativePathsConsoleFilter;
@@ -41,6 +43,7 @@ import io.netty.handler.codec.http.*;
 import io.netty.util.ReferenceCounted;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 import org.jetbrains.builtInWebServer.BuiltInWebServerKt;
 import org.jetbrains.builtInWebServer.ConsoleManager;
 import org.jetbrains.builtInWebServer.NetService;
@@ -52,7 +55,6 @@ import org.jetbrains.io.Responses;
 import org.jetbrains.io.SimpleChannelInboundHandlerAdapter;
 
 import javax.swing.*;
-import javax.swing.event.HyperlinkEvent;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -67,6 +69,10 @@ final class PubServerService extends NetService {
 
   private static final String DART_WEBDEV = "Dart Webdev";
   private static final NotificationGroup NOTIFICATION_GROUP = NotificationGroupManager.getInstance().getNotificationGroup("Dart Webdev");
+
+  /** The analytics place and id of a click on the "Open Dart Webdev Server" action of the notification about the webdev server's output. */
+  static final String OUTPUT_NOTIFICATION_PLACE = "DartWebdevNotification";
+  static final String OPEN_WEBDEV_ID = "Dart.webdev.open";
 
   private volatile VirtualFile firstServedDir;
 
@@ -151,8 +157,19 @@ final class PubServerService extends NetService {
 
   @Override
   protected void configureConsole(final @NotNull TextConsoleBuilder consoleBuilder) {
-    consoleBuilder.addFilter(new DartConsoleFilter(getProject(), firstServedDir));
-    consoleBuilder.addFilter(new DartRelativePathsConsoleFilter(getProject(), firstServedDir.getParent().getPath()));
+    final VirtualFile servedDir = firstServedDir;
+    // DartConsoleFilter's constructor resolves a DartUrlResolver for servedDir, which requires read access.
+    final DartConsoleFilter dartConsoleFilter = ApplicationManager.getApplication()
+      .runReadAction((Computable<DartConsoleFilter>)() -> new DartConsoleFilter(getProject(), servedDir));
+    final String parentPath = servedDir == null ? null : ApplicationManager.getApplication().runReadAction((Computable<String>)() -> {
+      final VirtualFile parent = servedDir.getParent();
+      return parent != null ? parent.getPath() : null;
+    });
+
+    consoleBuilder.addFilter(dartConsoleFilter);
+    if (parentPath != null) {
+      consoleBuilder.addFilter(new DartRelativePathsConsoleFilter(getProject(), parentPath));
+    }
     consoleBuilder.addFilter(new UrlFilter());
   }
 
@@ -191,12 +208,22 @@ final class PubServerService extends NetService {
         .invokeAndWait(() -> DartWebdev.INSTANCE.ensureWebdevActivated(getProject()), ModalityState.any());
     }
 
-    final GeneralCommandLine commandLine = new GeneralCommandLine().withWorkDirectory(firstServedDir.getParent().getPath());
+    final VirtualFile servedDir = firstServedDir;
+    final String[] workDirAndDirName = ApplicationManager.getApplication().runReadAction((Computable<String[]>)() -> {
+      if (servedDir == null) {
+        return new String[]{null, ""};
+      }
+      final VirtualFile parent = servedDir.getParent();
+      return new String[]{parent != null ? parent.getPath() : null, servedDir.getName()};
+    });
+    final String workDir = workDirAndDirName[0];
+    final String dirName = workDirAndDirName[1];
+    final GeneralCommandLine commandLine = new GeneralCommandLine().withWorkDirectory(workDir);
     DartPubActionBase.setupPubExePath(commandLine, dartSdk);
     commandLine.withEnvironment(DartPubActionBase.PUB_ENV_VAR_NAME, DartPubActionBase.getPubEnvValue());
 
     commandLine.addParameters("global", "run", "webdev", "serve");
-    commandLine.addParameter(firstServedDir.getName() + ":" + port);
+    commandLine.addParameter(dirName + ":" + port);
     commandLine.withEnvironment(DartPubActionBase.PUB_ENV_VAR_NAME, DartPubActionBase.getPubEnvValue() + ".webdev");
 
     Analytics.updateEnvironment(commandLine);
@@ -386,18 +413,30 @@ final class PubServerService extends NetService {
 
       myNotificationAboutErrors = isError; // previous errors are already reported, so reset our flag
 
-      final String message = DartBundle.message(myNotificationAboutErrors ? "dart.webdev.server.output.contains.errors"
-                                                                          : "dart.webdev.server.output.contains.warnings");
-
-      myNotification = NOTIFICATION_GROUP.createNotification(message, NotificationType.WARNING).setListener(new NotificationListener.Adapter() {
-        @Override
-        protected void hyperlinkActivated(final @NotNull Notification notification, final @NotNull HyperlinkEvent e) {
-          notification.expire();
-          ToolWindowManager.getInstance(myProject).getToolWindow(DART_WEBDEV).activate(null);
-        }
-      });
-
-      myNotification.notify(myProject);
+      final Notification notification = createOutputNotification(
+        myProject, myNotificationAboutErrors, () -> ToolWindowManager.getInstance(myProject).getToolWindow(DART_WEBDEV).activate(null));
+      myNotification = notification;
+      notification.notify(myProject);
     }
+  }
+
+  /**
+   * The notification that the webdev server's output has errors (or, without {@code aboutErrors}, warnings). A click on its "Open
+   * Dart Webdev Server" action reports an action event with this notification as its place.
+   *
+   * @param openWebdevWindow opens the Dart Webdev tool window.
+   */
+  @VisibleForTesting
+  static @NotNull Notification createOutputNotification(@NotNull Project project, boolean aboutErrors, @NotNull Runnable openWebdevWindow) {
+    final String message = DartBundle.message(aboutErrors ? "dart.webdev.server.output.contains.errors"
+                                                          : "dart.webdev.server.output.contains.warnings");
+
+    final Notification notification = NOTIFICATION_GROUP.createNotification(message, NotificationType.WARNING);
+    notification.addAction(NotificationAction.createSimple(DartBundle.message("open.dart.webdev.server.action.text"), () -> {
+      DartSettingsAnalyticsService.reportClickWhenUsable(project, OPEN_WEBDEV_ID, OUTPUT_NOTIFICATION_PLACE);
+      notification.expire();
+      openWebdevWindow.run();
+    }));
+    return notification;
   }
 }

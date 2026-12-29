@@ -1,9 +1,6 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.lang.dart.ide.hierarchy;
 
-import com.intellij.ide.hierarchy.HierarchyBrowserManager;
-import com.intellij.ide.util.treeView.AlphaComparator;
-import com.intellij.ide.util.treeView.NodeDescriptor;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.editor.Editor;
@@ -23,15 +20,15 @@ import org.dartlang.analysis.server.protocol.TypeHierarchyItem;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static com.jetbrains.lang.dart.DartTokenTypes.*;
 
 public final class DartHierarchyUtil {
-  private static final Comparator<NodeDescriptor<?>> NODE_DESCRIPTOR_COMPARATOR = Comparator.comparingInt(NodeDescriptor::getIndex);
-
   private DartHierarchyUtil() {
   }
 
@@ -42,16 +39,6 @@ public final class DartHierarchyUtil {
     return component instanceof DartClass ? (DartClass)component : null;
   }
 
-  public static Comparator<NodeDescriptor<?>> getComparator(Project project) {
-    final HierarchyBrowserManager.State state = HierarchyBrowserManager.getInstance(project).getState();
-    if (state != null && state.SORT_ALPHABETICALLY) {
-      return AlphaComparator.getInstance();
-    }
-    else {
-      return NODE_DESCRIPTOR_COMPARATOR;
-    }
-  }
-
   public static @NotNull List<TypeHierarchyItem> getTypeHierarchyItems(@NotNull DartClass dartClass) {
     final VirtualFile file = dartClass.getContainingFile().getVirtualFile();
     final DartComponentName name = dartClass.getComponentName();
@@ -59,6 +46,27 @@ public final class DartHierarchyUtil {
 
     return DartAnalysisServerService.getInstance(dartClass.getProject())
       .search_getTypeHierarchy(file, name.getTextRange().getStartOffset(), false);
+  }
+
+  public static DartClass @NotNull [] filterSuperClasses(final @NotNull Project project,
+                                                         final @NotNull List<? extends TypeHierarchyItem> items) {
+    if (items.isEmpty()) return new DartClass[]{};
+
+    final Set<TypeHierarchyItem> seenItems = new HashSet<>();
+    final List<DartClass> superClasses = new ArrayList<>();
+    Integer superIndex = items.getFirst().getSuperclass();
+    while (superIndex != null && superIndex >= 0 && superIndex < items.size()) {
+      TypeHierarchyItem superItem = items.get(superIndex);
+      if (!seenItems.add(superItem)) {
+        break;
+      }
+      final DartClass superClass = findDartClass(project, superItem);
+      if (superClass != null) {
+        superClasses.add(superClass);
+      }
+      superIndex = superItem.getSuperclass();
+    }
+    return superClasses.toArray(new DartClass[0]);
   }
 
   public static boolean isExecutable(@NotNull PsiElement component) {

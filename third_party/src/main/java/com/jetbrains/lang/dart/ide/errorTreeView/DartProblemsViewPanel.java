@@ -1,6 +1,7 @@
 // Copyright 2000-2021 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.jetbrains.lang.dart.ide.errorTreeView;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.ide.CopyProvider;
@@ -37,6 +38,7 @@ import com.jetbrains.lang.dart.analyzer.DartFileInfo;
 import com.jetbrains.lang.dart.analyzer.DartFileInfoKt;
 import com.jetbrains.lang.dart.assists.AssistUtils;
 import com.jetbrains.lang.dart.assists.DartSourceEditException;
+import com.jetbrains.lang.dart.sdk.DartConfigurable;
 import icons.DartIcons;
 import org.dartlang.analysis.server.protocol.AnalysisErrorFixes;
 import org.dartlang.analysis.server.protocol.DiagnosticMessage;
@@ -60,6 +62,8 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
   public static final String JUMP_TO_SOURCE_ACTION_ID = ID_PREFIX + ".jumpToSource";
   public static final String OPEN_DOCUMENTATION_ACTION_ID = ID_PREFIX + ".openDocumentation";
   public static final String OPEN_SERVER_SETTINGS_ACTION_ID = ID_PREFIX + ".openServerSettings";
+  public static final String APPLY_FIX_ACTION_ID = ID_PREFIX + ".applyFix";
+  public static final String GROUP_BY_SEVERITY_ACTION_ID = ID_PREFIX + ".groupBySeverity";
 
   private static final LayeredIcon DART_ERRORS_ICON;
   private static final LayeredIcon DART_WARNINGS_ICON;
@@ -79,8 +83,9 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
 
   private final @NotNull DartProblemsPresentationHelper myPresentationHelper;
 
-  DartProblemsViewPanel(@NotNull Project project,
-                        @NotNull DartProblemsPresentationHelper presentationHelper) {
+  @VisibleForTesting
+  public DartProblemsViewPanel(@NotNull Project project,
+                               @NotNull DartProblemsPresentationHelper presentationHelper) {
     super(false, true);
     myProject = project;
     myPresentationHelper = presentationHelper;
@@ -127,7 +132,7 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
 
   private void popupInvoked(Component component, int x, int y) {
     DefaultActionGroup group = new DefaultActionGroup();
-    if (getData(CommonDataKeys.NAVIGATABLE.getName()) != null) {
+    if (myTable.getSelectedObject() != null) {
       group.add(ActionManager.getInstance().getAction(IdeActions.ACTION_EDIT_SOURCE));
     }
 
@@ -144,9 +149,15 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
     menu.getComponent().show(component, x, y);
   }
 
-  private void addQuickFixActions(@NotNull DefaultActionGroup group, @Nullable DartProblem problem) {
+  @VisibleForTesting
+  void addQuickFixActions(@NotNull DefaultActionGroup group, @Nullable DartProblem problem) {
     VirtualFile selectedVFile = problem != null ? problem.getFile() : null;
     if (selectedVFile == null) return;
+
+    if (DartConfigurable.isLspCodeActionsEnabled(myProject)) {
+      group.add(DartProblemsViewLspQuickFixes.createActionGroup(myProject, problem, selectedVFile));
+      return;
+    }
 
     List<SourceChange> selectedProblemSourceChangeFixes = new SmartList<>();
     DartAnalysisServerService.getInstance(myProject)
@@ -167,12 +178,20 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
       @NlsSafe String fixMessage = sourceChangeFix.getMessage();
       group.add(new AnAction(fixMessage, null, AllIcons.Actions.QuickfixBulb) {
         @Override
+        public @NotNull ActionUpdateThread getActionUpdateThread() {
+          return ActionUpdateThread.BGT;
+        }
+
+        @Override
         public void actionPerformed(@NotNull AnActionEvent event) {
           OpenSourceUtil.navigate(PsiNavigationSupport.getInstance().createNavigatable(myProject, selectedVFile, problem.getOffset()));
           try {
             WriteAction.run(() -> AssistUtils.applySourceChange(myProject, sourceChangeFix, true));
           }
           catch (DartSourceEditException ignored) {/**/}
+
+          // This anonymous action isn't registered, so report it with an explicit id.
+          Analytics.report(AnalyticsData.forAction(APPLY_FIX_ACTION_ID, event));
         }
       });
     }
@@ -200,6 +219,11 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
       if (StringUtil.isNotEmpty(message) && vFile != null) {
         group.add(new DumbAwareAction(message, null, jumpToSourceIcon) {
           @Override
+          public @NotNull ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.BGT;
+          }
+
+          @Override
           public void actionPerformed(@NotNull AnActionEvent e) {
             int offset = DartAnalysisServerService.getInstance(myProject).getConvertedOffset(vFile, location.getOffset());
             OpenSourceUtil.navigate(PsiNavigationSupport.getInstance().createNavigatable(myProject, vFile, offset));
@@ -218,6 +242,11 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
     group.add(new DumbAwareAction(DartBundle.messagePointer("action.DartProblemsViewPanel.open.documentation.text"),
                                   DartBundle.messagePointer("action.DartProblemsViewPanel.open.documentation.description"),
                                   AllIcons.Ide.External_link_arrow) {
+      @Override
+      public @NotNull ActionUpdateThread getActionUpdateThread() {
+        return ActionUpdateThread.BGT;
+      }
+
       @Override
       public void actionPerformed(@NotNull AnActionEvent e) {
         BrowserUtil.browse(url);
@@ -298,6 +327,7 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
       public void setSelected(@NotNull AnActionEvent e, boolean groupBySeverity) {
         myPresentationHelper.setGroupBySeverity(groupBySeverity);
         fireGroupingOrFilterChanged();
+        Analytics.report(AnalyticsData.forAction(GROUP_BY_SEVERITY_ACTION_ID, e));
       }
     };
 
@@ -416,6 +446,11 @@ public class DartProblemsViewPanel extends SimpleToolWindowPanel implements Copy
   void clearAll() {
     ((DartProblemsTableModel)myTable.getModel()).removeAll();
     updateStatusDescription();
+  }
+
+  @VisibleForTesting
+  public int getRowCount() {
+    return myTable.getRowCount();
   }
 
   private class FilterProblemsAction extends DumbAwareAction implements Toggleable {

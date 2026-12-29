@@ -16,6 +16,11 @@ public class DartPubCacheRepairAction extends DartPubActionBase {
     return DartBundle.message("dart.pub.cache.repair.title");
   }
 
+  @Override
+  protected boolean asksBeforeRunning() {
+    return true; // the confirmation
+  }
+
     @Override
     protected String @Nullable [] calculatePubParameters(final @NotNull Project project, final @NotNull VirtualFile pubspecYamlFile) {
         final int choice = Messages.showOkCancelDialog(project, DartBundle.message("dart.pub.cache.repair.message"),

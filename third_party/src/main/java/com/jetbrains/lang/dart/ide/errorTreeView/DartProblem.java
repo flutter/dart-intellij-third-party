@@ -73,6 +73,10 @@ public class DartProblem {
     return myAnalysisError.getSeverity();
   }
 
+  public @NotNull Location getLocation() {
+    return myAnalysisError.getLocation();
+  }
+
   public int getLineNumber() {
     return myAnalysisError.getLocation().getStartLine();
   }
