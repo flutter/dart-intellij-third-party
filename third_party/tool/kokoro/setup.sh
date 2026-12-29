@@ -74,7 +74,15 @@ run_with_timeout() {
     kill_tree TERM "$pid"
   fi
 
-  kill_tree TERM "$watchdog"
+  # Stop the watchdog before its `sleep`. If the sleep dies first, the watchdog
+  # reports it ("Terminated: 15 sleep ...") in the build log.
+  local watchdog_children
+  watchdog_children=$(child_pids "$watchdog") || true
+  kill -TERM "$watchdog" 2>/dev/null || true
+  local child
+  for child in $watchdog_children; do
+    kill_tree TERM "$child"
+  done
   wait "$watchdog" 2>/dev/null || true
 
   if [[ $interrupted -eq 1 ]]; then
