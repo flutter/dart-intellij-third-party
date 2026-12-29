@@ -206,6 +206,34 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     refactoring that has problems.
   - `DartWebdevNotification`: the notification that the webdev server's output has errors or
     warnings. `Dart.webdev.open` is a click on "Open Dart Webdev Server".
+- The Dart Analysis tool window reports two more action events, from
+  [errorTreeView](../ide/errorTreeView/ABOUT.md), next to those of its toolbar and table actions
+  (`dart.problems.view.*`). Never a problem's message or a file name.
+  - `dart.problems.view.autoscrollToSource`, with `place=DartProblemsView` (the toolbar's, as
+    for its other actions): a click on the toolbar's autoscroll-to-source toggle (labelled
+    "Navigate with Single Click" on the 2026.1 platform), with `enabled`, the state it was
+    switched to. The toggle is the platform's own action and doesn't pass its event on, so the
+    place is a constant, not read from the click.
+  - `dart.problems.view.show`, with `place=DartAnalysisToolWindow` (not the toolbar's place):
+    the tool window went from hidden to visible. `toolWindowShown`, the callback it is reported
+    from, doesn't say why, so this is not a count of user opens. It is also reported when the
+    window is shown automatically, and when the user moves the window to another side, changes
+    its view mode or switches layouts (read from the 2026.1 platform, not run).
+  - The automatic show comes when the window's content is first created: usually soon after
+    the project opens, but it can be later in the session. The plugin re-opens the window if it
+    was visible when the project was closed, which is the default for a new project, and the
+    platform restores it from its saved layout (read from the 2026.1 platform, not run).
+  - The causes could be told apart later: `stateChanged` on the same listener has an event
+    type that names the operation (activated, made available, anchor or layout changed), though
+    not who asked for it. Which shows carry which type wasn't traced, and it isn't used here.
+  - A show that comes before the session's analytics configuration has resolved isn't sent,
+    and the automatic one can be that early. So automatic shows are counted only in part; how
+    large that part is isn't known (not measured).
+  - A user who never hides the window reports no show that they made themselves.
+  - "Open Dart Analysis" on the analysis-errors notification reports its own click
+    (`Dart.analysis.open`), and a show as well if the window was hidden. The Flutter plugin's
+    "View Issues" link on its "Reload not performed" notification opens this window too: that
+    is a show here, next to the Flutter plugin's own click event.
 - Following a file link in a console reports an action event with `place=DartConsole` and
   `id=Dart.console.openFile`, from `DartConsoleLinks` in [runner](../ide/runner/ABOUT.md): the
   links that `DartConsoleFilter` (`file:`, `dart:` and `package:` references) and
