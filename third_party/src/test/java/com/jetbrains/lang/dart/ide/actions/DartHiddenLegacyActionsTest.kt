@@ -55,14 +55,12 @@ class DartHiddenLegacyActionsTest : BasePlatformTestCase() {
             .build()
         val event = AnActionEvent.createEvent(action, context, null, place, uiKind, null)
         val future = ApplicationManager.getApplication().executeOnPooledThread(Callable {
-            runCatching {
-                ApplicationManager.getApplication().runReadAction(Computable {
-                    action.update(event)
-                    event.presentation
-                })
-            }
+            ApplicationManager.getApplication().runReadAction(Computable {
+                action.update(event)
+                event.presentation
+            })
         })
         PlatformTestUtil.waitWithEventsDispatching("Action update did not finish", { future.isDone }, 10)
-        return future.get().getOrThrow()
+        return future.get()
     }
 }
