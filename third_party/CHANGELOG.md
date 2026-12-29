@@ -3,6 +3,7 @@
 ### Added
 
 ### Changed
+- LSP diagnostics show the problem and its correction on one line in the Problems view, use formatted tooltips with documentation links and related locations, and hide `todo` diagnostics from the editor (#42)
 - Parameter info (signature help) via LSP is now enabled for all users (#956)
 - Updating Dart imports when renaming or moving files and directories via LSP (`workspace/willRenameFiles`) is now enabled for all users, including directory moves and multi-file moves (#865)
 - Migrating server lifecycle actions (`Restart Dart Analysis Server`, `Reanalyze Dart Sources`, and cache invalidation) to LSP (`dart/reanalyze` requires Dart SDK 3.14.0-252.0.dev or newer) (#830)
