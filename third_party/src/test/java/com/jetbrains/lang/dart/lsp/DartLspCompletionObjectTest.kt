@@ -281,7 +281,7 @@ class DartLspCompletionObjectTest : BasePlatformTestCase() {
         } as Lsp4jServer
         val connector = object : Lsp4jServerConnector(server) {
             override val ideToServerStream: OutputStream = OutputStream.nullOutputStream()
-            override val serverToIdeStream: InputStream = InputStream.nullOutputStream()
+            override val serverToIdeStream: InputStream = InputStream.nullInputStream()
             override fun prepareConnect() = Unit
             override fun isConnectionAlive(): Boolean = true
             override fun disconnect() = Unit
