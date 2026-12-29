@@ -13,7 +13,7 @@
 - Dead `DartCopyPasteProcessor` (`analysis.getImportedElements` / `edit.importElements`), the non-functional "Update imports on paste" Auto Import setting (disabled in the Dart SDK since 2017), and legacy `completion.existingImports` handling (#923)
 
 ### Fixed
-- Restoring diagnostics cleanly when toggling *Enable experimental LSP features*: the setting change re-analyzes the project once, without stale or missing errors (#43)
+- Restoring diagnostics cleanly when toggling *Enable experimental LSP features*: the setting change re-analyzes the project once, without stale or missing errors (#985)
 - Starting the Dart Tooling Daemon and DevTools without the Dart SDK directory as their working directory (they now inherit the IDE's, like the analysis server), so that on Windows the SDK can be replaced while the IDE is open (`flutter upgrade` failed with `Rename-Item ... being used by another process`, flutter/flutter-intellij#7668) (#922)
 - Strip dead `<a href='open.dart.analysis'>` markup from pre-run analysis error notifications (#883)
 - Preserving closing delimiters (`)`, `]`, `}`, quotes) when accepting LSP code completion with `Tab` (#874)
