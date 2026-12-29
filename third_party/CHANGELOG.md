@@ -10,8 +10,8 @@
 - Routing Dart Analysis tool window right-click quick fixes through LSP code actions when experimental LSP features are enabled (requires Dart SDK 3.14.0-137.0.dev or newer) (#950)
 
 ### Removed
-- Sort Members action (`Dart.DartSortMembers`), temporarily hidden until migrated to LSP (#716)
-- Method Hierarchy for Dart, hidden ahead of removing the legacy implementation (#933)
+- Sort Members action (`Dart.DartSortMembers`), temporarily hidden until migrated to LSP (#716) (#980)
+- Method Hierarchy for Dart, hidden ahead of removing the legacy implementation (#933) (#980)
 - Dead `DartCopyPasteProcessor` (`analysis.getImportedElements` / `edit.importElements`), the non-functional "Update imports on paste" Auto Import setting (disabled in the Dart SDK since 2017), and legacy `completion.existingImports` handling (#923)
 
 ### Fixed
