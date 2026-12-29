@@ -1786,6 +1786,94 @@ private class LspRenameTargetFile(
             with open(structure_view_factory_path, "w", encoding="utf-8") as f:
                 f.write(factory_content)
 
+    # 24. Catch failed completionItem/resolve requests in LspCompletionObject (IJPL-265053).
+    # Remove once IJPL-265053 is fixed in the intellij-community sync source or minimum supported IDE.
+    completion_object_path = os.path.join(
+        base_dir,
+        "third_party/thirdPartySrc/platform-lsp/src/com/intellij/platform/dartlsp/impl/features/completion/LspCompletionObject.kt",
+    )
+    if not os.path.exists(completion_object_path):
+        raise RuntimeError("Step #24: expected LspCompletionObject.kt to exist")
+    with open(completion_object_path, "r", encoding="utf-8") as f:
+        completion_content = f.read()
+    if "private suspend fun tryResolveCompletionItem()" not in completion_content:
+        cancellation_import = "import kotlinx.coroutines.CancellationException"
+        semaphore_anchor = "import kotlinx.coroutines.sync.Semaphore\n"
+        response_error_import = "import org.eclipse.lsp4j.jsonrpc.ResponseErrorException"
+        response_error_code_import = "import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode"
+        either_anchor = "import org.eclipse.lsp4j.jsonrpc.messages.Either\n"
+        old_resolve_block = (
+            "      val rawResolvedCompletionItem = lspServer.sendRequest {\n"
+            "        it.textDocumentService.resolveCompletionItem(initialCompletionItem)\n"
+            "      }\n"
+        )
+        new_resolve_block = (
+            "      val rawResolvedCompletionItem = tryResolveCompletionItem().getOrElse { return@withPermit }\n"
+        )
+        old_doc_block = (
+            "      resolvedCompletionItem = lspServer.sendRequest { it.textDocumentService.resolveCompletionItem(initialCompletionItem) }\n"
+            "                               ?: initialCompletionItem\n"
+        )
+        new_doc_block = (
+            "      val rawResolvedCompletionItem = tryResolveCompletionItem().getOrElse { return@asyncDocumentation null }\n"
+            "      resolvedCompletionItem = rawResolvedCompletionItem ?: initialCompletionItem\n"
+        )
+        helper_anchor = (
+            "  @RequiresReadLock\n"
+            "  private fun lsp4jDocsToDocumentation("
+        )
+        helper_block = (
+            "  // Dart patch (IJPL-265053): catch failed completionItem/resolve requests so server errors\n"
+            "  // (such as ContentModified -32801 or RequestCancelled -32800) do not escape as uncaught\n"
+            "  // coroutine exceptions. Leave resolvedCompletionItem unset on failure so a later call can retry.\n"
+            "  // Remove once IJPL-265053 is fixed in the intellij-community sync source or minimum supported IDE.\n"
+            "  private suspend fun tryResolveCompletionItem(): Result<CompletionItem?> =\n"
+            "    try {\n"
+            "      Result.success(lspServer.sendRequest { it.textDocumentService.resolveCompletionItem(initialCompletionItem) })\n"
+            "    }\n"
+            "    catch (e: CancellationException) {\n"
+            "      throw e\n"
+            "    }\n"
+            "    catch (e: Exception) {\n"
+            "      logResolveFailure(e)\n"
+            "      Result.failure(e)\n"
+            "    }\n"
+            "\n"
+            "  private fun logResolveFailure(e: Exception) {\n"
+            "    val code = (e as? ResponseErrorException)?.responseError?.code\n"
+            "    if (code == ResponseErrorCode.RequestCancelled.value || code == ResponseErrorCode.ContentModified.value) {\n"
+            "      lspServer.logDebug(\"LSP completionItem/resolve request cancelled or stale: ${e.message}\")\n"
+            "    }\n"
+            "    else {\n"
+            "      lspServer.logWarn(\"LSP completionItem/resolve request failed\", e)\n"
+            "    }\n"
+            "  }\n"
+            "\n"
+        )
+        if cancellation_import not in completion_content:
+            if semaphore_anchor not in completion_content:
+                raise RuntimeError("Step #24: expected Semaphore import in LspCompletionObject.kt")
+            completion_content = completion_content.replace(semaphore_anchor, f"{cancellation_import}\n{semaphore_anchor}", 1)
+        if response_error_import not in completion_content:
+            if either_anchor not in completion_content:
+                raise RuntimeError("Step #24: expected Either import in LspCompletionObject.kt")
+            completion_content = completion_content.replace(either_anchor, f"{response_error_import}\n{either_anchor}", 1)
+        if response_error_code_import not in completion_content:
+            if either_anchor not in completion_content:
+                raise RuntimeError("Step #24: expected Either import in LspCompletionObject.kt")
+            completion_content = completion_content.replace(either_anchor, f"{either_anchor}{response_error_code_import}\n", 1)
+        if completion_content.count(old_resolve_block) != 1:
+            raise RuntimeError("Step #24: expected single resolveCompletionItem sendRequest block in LspCompletionObject.kt")
+        if completion_content.count(old_doc_block) != 1:
+            raise RuntimeError("Step #24: expected single computeDocumentation sendRequest block in LspCompletionObject.kt")
+        if completion_content.count(helper_anchor) != 1:
+            raise RuntimeError("Step #24: expected single lsp4jDocsToDocumentation anchor in LspCompletionObject.kt")
+        completion_content = completion_content.replace(old_resolve_block, new_resolve_block, 1)
+        completion_content = completion_content.replace(old_doc_block, new_doc_block, 1)
+        completion_content = completion_content.replace(helper_anchor, f"{helper_block}{helper_anchor}", 1)
+        with open(completion_object_path, "w", encoding="utf-8") as f:
+            f.write(completion_content)
+
     print("Patch applied successfully!")
 
 def apply_implementation_navigation_backport(base_dir):
