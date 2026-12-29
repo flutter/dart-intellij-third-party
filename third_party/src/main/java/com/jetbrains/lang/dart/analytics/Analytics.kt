@@ -937,6 +937,58 @@ object AnalyticsConstants {
 
   /** All the tests of a directory, which may be a whole package. */
   const val TEST_SCOPE_DIRECTORY = "directory"
+
+  // The plugin's own settings, as fields of the settings event ([SettingsData]): see `DartSettingsAnalytics`. The two
+  // that the Dart settings page owns are also the value of their [SettingsChangeData] event. Fixed values only.
+
+  /**
+   * "Check for SDK updates": one of the `SDK_UPDATE_CHECK_*` values. Left out when the Dart SDK is part of a Flutter
+   * SDK, where the check doesn't apply.
+   */
+  @JvmField
+  val SDK_UPDATE_CHECK = StringValue("sdkUpdateCheck")
+
+  const val SDK_UPDATE_CHECK_OFF = "off"
+  const val SDK_UPDATE_CHECK_STABLE = "stable"
+  const val SDK_UPDATE_CHECK_STABLE_AND_DEV = "stable_and_dev"
+
+  /** Whether the webdev port isn't the default one. Never the port. */
+  @JvmField
+  val CUSTOM_WEBDEV_PORT = BooleanValue("customWebdevPort")
+
+  /** "Insert default argument values" (code completion). */
+  @JvmField
+  val INSERT_DEFAULT_ARG_VALUES = BooleanValue("insertDefaultArgValues")
+
+  /** Code folding: collapse parts by default. */
+  @JvmField
+  val COLLAPSE_PARTS = BooleanValue("collapseParts")
+
+  /** Code folding: collapse generic parameters by default. */
+  @JvmField
+  val COLLAPSE_GENERIC_PARAMETERS = BooleanValue("collapseGenericParameters")
+
+  /** Inlay hints: closing labels. */
+  @JvmField
+  val CLOSING_LABEL_HINTS = BooleanValue("closingLabelHints")
+
+  /** Inlay hints: parameter names, as one of the `PARAMETER_NAME_HINTS_*` values. */
+  @JvmField
+  val PARAMETER_NAME_HINTS = StringValue("parameterNameHints")
+
+  const val PARAMETER_NAME_HINTS_NONE = "none"
+  const val PARAMETER_NAME_HINTS_LITERAL = "literal"
+  const val PARAMETER_NAME_HINTS_ALL = "all"
+
+  /** Inlay hints: types (the parent checkbox, not its options). */
+  @JvmField
+  val TYPE_HINTS = BooleanValue("typeHints")
+
+  /** The Dart code style's line length, as a bucket: `80`, `100`, `120` or [LINE_LENGTH_OTHER]. No other number. */
+  @JvmField
+  val LINE_LENGTH = StringValue("lineLength")
+
+  const val LINE_LENGTH_OTHER = "other"
 }
 
 sealed class DataValue<T>(val name: String) {

@@ -101,7 +101,7 @@ object DartLspInlayHintsConfiguration {
      * `enabledByDefault` value of its `<option>` registration in plugin.xml while the user has not
      * toggled it yet.
      */
-    private fun isOptionEnabled(optionId: String, providerId: String): Boolean {
+    internal fun isOptionEnabled(optionId: String, providerId: String): Boolean {
         DeclarativeInlayHintsSettings.getInstance().isOptionEnabled(optionId, providerId)?.let { return it }
         val option = providerInfo(providerId)?.options?.firstOrNull { it.id == optionId }
         return option?.isEnabledByDefault ?: false
