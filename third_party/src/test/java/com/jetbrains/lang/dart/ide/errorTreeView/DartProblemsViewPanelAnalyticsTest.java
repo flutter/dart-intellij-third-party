@@ -10,6 +10,7 @@ import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
+import com.intellij.ui.UIBundle;
 import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.lang.dart.DartBundle;
 import com.jetbrains.lang.dart.analytics.Analytics;
@@ -18,6 +19,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Checks the analytics events sent by the Dart Analysis tool window's own toolbar actions.
@@ -37,6 +39,29 @@ public class DartProblemsViewPanelAnalyticsTest extends BasePlatformTestCase {
     assertEquals("action", event.getData().get("type"));
     assertEquals("DartProblemsView", event.getData().get("place"));
     assertEquals(!wasGroupedBySeverity, presentationHelper.isGroupBySeverity());
+  }
+
+  public void testAutoscrollToSourceToggleReportsTheNewState() {
+    // Its own helper, so the test doesn't change the project's stored Dart Analysis view settings.
+    final DartProblemsPresentationHelper presentationHelper = new DartProblemsPresentationHelper(getProject());
+    final boolean wasAutoScrolling = presentationHelper.isAutoScrollToSource();
+    final DartProblemsViewPanel panel = new DartProblemsViewPanel(getProject(), presentationHelper);
+    // The platform's own toggle: the panel reports from the handler that it calls.
+    final AnAction toggle = findToolbarAction(panel, UIBundle.message("autoscroll.to.source.action.name"));
+
+    // Switched one way, then back.
+    for (final boolean enabled : new boolean[]{!wasAutoScrolling, wasAutoScrolling}) {
+      final AnalyticsData event = assertOneElement(click(toggle, "DartProblemsView"));
+
+      // Exact keys: nothing about the problems or their files.
+      assertEquals(Map.of("id", DartProblemsViewPanel.AUTOSCROLL_TO_SOURCE_ACTION_ID,
+                          "type", "action",
+                          "place", "DartProblemsView",
+                          "enabled", enabled),
+                   event.getData());
+      assertSame(getProject(), event.getProject());
+      assertEquals(enabled, presentationHelper.isAutoScrollToSource());
+    }
   }
 
   private static @NotNull AnAction findToolbarAction(@NotNull DartProblemsViewPanel panel, @NotNull String text) {

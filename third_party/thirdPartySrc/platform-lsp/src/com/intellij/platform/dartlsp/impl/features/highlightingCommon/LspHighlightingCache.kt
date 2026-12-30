@@ -1,6 +1,7 @@
 package com.intellij.platform.dartlsp.impl.features.highlightingCommon
 
 import com.intellij.openapi.application.readAction
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -13,6 +14,7 @@ import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import com.intellij.util.containers.MultiMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.eclipse.lsp4j.Range
 import java.util.Collections
@@ -59,8 +61,22 @@ internal abstract class LspHighlightingCache<T>(protected val project: Project) 
       val previousModCount = fileToPsiModCountWhenRequestSent.put(file, psiModCount)
       if (psiModCount == previousModCount) return@launch // the same request has been already sent
 
-      val infosFromServer = sendRequest(file) ?: return@launch
-      responseReceived(file, psiModCount, infosFromServer)
+      // Dart patch (IJPL-265053): partial backport of IJPL-254103 (2cd728db) to catch failed
+      // highlighting requests and release the dedup guard so a later getHighlightings() can retry.
+      // Remove once the intellij-community sync source or minimum supported IDE includes 2cd728db (263+).
+      try {
+        val infosFromServer = sendRequest(file) ?: return@launch
+        responseReceived(file, psiModCount, infosFromServer)
+      }
+      catch (e: CancellationException) {
+        throw e
+      }
+      catch (e: Exception) {
+        thisLogger().warn("LSP highlighting request failed for ${file.name}", e)
+      }
+      finally {
+        fileToPsiModCountWhenRequestSent.remove(file, psiModCount)
+      }
     }
   }
 
