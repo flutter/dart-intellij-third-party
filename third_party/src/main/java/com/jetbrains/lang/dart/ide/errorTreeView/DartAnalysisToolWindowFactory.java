@@ -11,10 +11,20 @@ import com.intellij.openapi.wm.ex.ToolWindowManagerListener;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentFactory;
 import com.jetbrains.lang.dart.DartEditorListener;
+import com.jetbrains.lang.dart.analytics.Analytics;
+import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.concurrent.CancellationException;
 
 final class DartAnalysisToolWindowFactory implements ToolWindowFactory, DumbAware {
   private static final String TOOL_WINDOW_VISIBLE_PROPERTY = "dart.analysis.tool.window.visible";
+
+  /** The analytics id of the event reported each time the tool window goes from hidden to visible. */
+  static final String SHOW_ID = "dart.problems.view.show";
+
+  /** The analytics place of that event. */
+  static final String PLACE = "DartAnalysisToolWindow";
 
   @Override
   public boolean shouldBeAvailable(@NotNull Project project) {
@@ -42,6 +52,9 @@ final class DartAnalysisToolWindowFactory implements ToolWindowFactory, DumbAwar
   /**
    * Helps to initialize Dart Analysis tool window with the same visibility state as it was when the project was previously closed.
    * Standard tool window layout serialization in ToolWindowManager doesn't work because Dart Analysis tool window is not available by default.
+   * <p>
+   * It also reports an action event ({@link #SHOW_ID}, {@link #PLACE}) each time the tool window goes from hidden to visible. The
+   * callback doesn't say why it was shown, so that includes the automatic shows (this class's own, and the platform's).
    */
   public static class DartToolWindowManagerListener implements ToolWindowManagerListener {
     private final @NotNull Project myProject;
@@ -55,6 +68,22 @@ final class DartAnalysisToolWindowFactory implements ToolWindowFactory, DumbAwar
       ToolWindow toolWindow = toolWindowManager.getToolWindow(DartProblemsView.TOOLWINDOW_ID);
       if (toolWindow != null) {
         PropertiesComponent.getInstance(myProject).setValue(TOOL_WINDOW_VISIBLE_PROPERTY, toolWindow.isVisible(), true);
+      }
+    }
+
+    @Override
+    public void toolWindowShown(@NotNull ToolWindow toolWindow) {
+      if (!DartProblemsView.TOOLWINDOW_ID.equals(toolWindow.getId())) return;
+
+      // Never fails the tool window: a failure to report is swallowed (a cancellation is passed on).
+      try {
+        Analytics.report(AnalyticsData.forAction(SHOW_ID, PLACE, myProject));
+      }
+      catch (CancellationException e) {
+        // (A ProcessCanceledException is one too.)
+        throw e;
+      }
+      catch (Exception ignored) {
       }
     }
   }

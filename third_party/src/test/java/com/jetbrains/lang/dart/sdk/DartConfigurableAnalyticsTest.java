@@ -33,6 +33,62 @@ public class DartConfigurableAnalyticsTest extends DartCodeInsightFixtureTestCas
     assertEmpty(record(false, false, true));
   }
 
+  public void testSdkUpdateCheckChangeIsReportedWithTheNewOption() {
+    assertEquals(Map.of("type", "settings_change", "id", "sdk_update_check", "sdkUpdateCheck", "off"),
+                 sdkUpdateCheckChange(DartSdkUpdateOption.Stable, DartSdkUpdateOption.DoNotCheck));
+    assertEquals(Map.of("type", "settings_change", "id", "sdk_update_check", "sdkUpdateCheck", "stable"),
+                 sdkUpdateCheckChange(DartSdkUpdateOption.DoNotCheck, DartSdkUpdateOption.Stable));
+    assertEquals(Map.of("type", "settings_change", "id", "sdk_update_check", "sdkUpdateCheck", "stable_and_dev"),
+                 sdkUpdateCheckChange(DartSdkUpdateOption.Stable, DartSdkUpdateOption.StableAndDev));
+  }
+
+  public void testUnchangedSdkUpdateCheckIsNotReported() {
+    for (final DartSdkUpdateOption option : DartSdkUpdateOption.values()) {
+      final List<AnalyticsData> events = new ArrayList<>();
+      Analytics.withReportObserver(events::add, () -> DartConfigurable.reportSdkUpdateCheckChange(getProject(), option, option));
+      assertEmpty(events);
+    }
+  }
+
+  public void testWebdevPortChangeIsReportedWithoutThePort() {
+    final int custom = DartConfigurable.WEBDEV_PORT_DEFAULT + 1;
+    // Exact maps: the port isn't in them.
+    assertEquals(Map.of("type", "settings_change", "id", "webdev_port", "customWebdevPort", true),
+                 webdevPortChange(DartConfigurable.WEBDEV_PORT_DEFAULT, custom));
+    assertEquals(Map.of("type", "settings_change", "id", "webdev_port", "customWebdevPort", false),
+                 webdevPortChange(custom, DartConfigurable.WEBDEV_PORT_DEFAULT));
+    assertEquals(Map.of("type", "settings_change", "id", "webdev_port", "customWebdevPort", true),
+                 webdevPortChange(custom, custom + 1));
+  }
+
+  public void testUnchangedWebdevPortIsNotReported() {
+    final List<AnalyticsData> events = new ArrayList<>();
+    Analytics.withReportObserver(events::add, () -> {
+      DartConfigurable.reportWebdevPortChange(getProject(), DartConfigurable.WEBDEV_PORT_DEFAULT, DartConfigurable.WEBDEV_PORT_DEFAULT);
+      DartConfigurable.reportWebdevPortChange(getProject(), 8080, 8080);
+    });
+    assertEmpty(events);
+  }
+
+  private Map<String, Object> sdkUpdateCheckChange(DartSdkUpdateOption previous, DartSdkUpdateOption current) {
+    final List<AnalyticsData> events = new ArrayList<>();
+    Analytics.withReportObserver(events::add, () -> DartConfigurable.reportSdkUpdateCheckChange(getProject(), previous, current));
+    return settingsChangeData(events);
+  }
+
+  private Map<String, Object> webdevPortChange(int previousPort, int port) {
+    final List<AnalyticsData> events = new ArrayList<>();
+    Analytics.withReportObserver(events::add, () -> DartConfigurable.reportWebdevPortChange(getProject(), previousPort, port));
+    return settingsChangeData(events);
+  }
+
+  private Map<String, Object> settingsChangeData(List<AnalyticsData> events) {
+    final AnalyticsData event = assertOneElement(events);
+    assertInstanceOf(event, SettingsChangeData.class);
+    assertSame(getProject(), event.getProject());
+    return event.getData();
+  }
+
   private List<AnalyticsData> record(boolean dartSupportEnabled, boolean previouslyEnabled, boolean enabled) {
     final List<AnalyticsData> events = new ArrayList<>();
     Analytics.withReportObserver(events::add, () -> DartConfigurable.reportExperimentalLspFeaturesChange(

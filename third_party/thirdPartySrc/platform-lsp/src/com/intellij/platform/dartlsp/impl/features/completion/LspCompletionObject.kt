@@ -10,12 +10,15 @@ import com.intellij.platform.backend.presentation.TargetPresentation
 import com.intellij.platform.dartlsp.impl.LspServerImpl
 import com.intellij.platform.dartlsp.impl.features.documentation.createLspDocumentationData
 import com.intellij.util.concurrency.annotations.RequiresReadLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.MarkupKind
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 
 /**
  * The purpose of this class is to
@@ -53,9 +56,7 @@ internal class LspCompletionObject(
       return
     }
     requestSemaphore.withPermit {
-      val rawResolvedCompletionItem = lspServer.sendRequest {
-        it.textDocumentService.resolveCompletionItem(initialCompletionItem)
-      }
+      val rawResolvedCompletionItem = tryResolveCompletionItem().getOrElse { return@withPermit }
       if (rawResolvedCompletionItem != null) {
         // LSP spec prohibits using a newly received label
         // TODO revisit all the rest properties
@@ -76,9 +77,35 @@ internal class LspCompletionObject(
     if (lspServer.serverCapabilities?.completionProvider?.resolveProvider != true) return null
 
     return DocumentationResult.asyncDocumentation {
-      resolvedCompletionItem = lspServer.sendRequest { it.textDocumentService.resolveCompletionItem(initialCompletionItem) }
-                               ?: initialCompletionItem
+      val rawResolvedCompletionItem = tryResolveCompletionItem().getOrElse { return@asyncDocumentation null }
+      resolvedCompletionItem = rawResolvedCompletionItem ?: initialCompletionItem
       resolvedCompletionItem?.documentation?.let { readAction { lsp4jDocsToDocumentation(it) } }
+    }
+  }
+
+  // Dart patch (IJPL-265053): catch failed completionItem/resolve requests so server errors
+  // (such as ContentModified -32801 or RequestCancelled -32800) do not escape as uncaught
+  // coroutine exceptions. Leave resolvedCompletionItem unset on failure so a later call can retry.
+  // Remove once IJPL-265053 is fixed in the intellij-community sync source or minimum supported IDE.
+  private suspend fun tryResolveCompletionItem(): Result<CompletionItem?> =
+    try {
+      Result.success(lspServer.sendRequest { it.textDocumentService.resolveCompletionItem(initialCompletionItem) })
+    }
+    catch (e: CancellationException) {
+      throw e
+    }
+    catch (e: Exception) {
+      logResolveFailure(e)
+      Result.failure(e)
+    }
+
+  private fun logResolveFailure(e: Exception) {
+    val code = (e as? ResponseErrorException)?.responseError?.code
+    if (code == ResponseErrorCode.RequestCancelled.value || code == ResponseErrorCode.ContentModified.value) {
+      lspServer.logDebug("LSP completionItem/resolve request cancelled or stale: ${e.message}")
+    }
+    else {
+      lspServer.logWarn("LSP completionItem/resolve request failed", e)
     }
   }
 
