@@ -83,6 +83,7 @@ class AnalyticsAttributionTest : BasePlatformTestCase() {
         "type" to "settings",
         "id" to "settings",
         "experimentalLspFeaturesEnabled" to false,
+        "fullLspModeEnabled" to false,
         "sdkVersion" to "3.14.0",
         "productCode" to "IU",
         "typeHints" to true,
