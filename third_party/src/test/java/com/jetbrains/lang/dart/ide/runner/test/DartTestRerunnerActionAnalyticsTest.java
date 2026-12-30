@@ -22,6 +22,7 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -82,11 +83,14 @@ public class DartTestRerunnerActionAnalyticsTest extends BasePlatformTestCase {
         configuration.getState(executor, environment);
       }
       catch (ExecutionException expected) {
-        // This configuration names no file to test, so its state can't be created. The session is reported before that.
+        // The state can't be created here (no Dart SDK, and no file to test). The session is reported before that.
       }
     });
 
-    assertSessionEvent("run_session", "tests", events);
+    // A normal run also says which tests it runs (see DartTestSessionAnalyticsTest); a rerun doesn't.
+    final AnalyticsData event = assertOneElement(events);
+    assertEquals(Map.of("id", "tests", "type", "run_session", "testScope", "file"), event.getData());
+    assertSame(getProject(), event.getProject());
   }
 
   /**
@@ -111,7 +115,7 @@ public class DartTestRerunnerActionAnalyticsTest extends BasePlatformTestCase {
     final AnalyticsData event = assertOneElement(events);
     assertEquals(id, event.getId());
     assertEquals(type, event.getData().get("type"));
-    // Nothing else: not the tests, or what was run.
+    // Nothing else: not the tests, what was run, or a testScope.
     assertEquals(Set.of("id", "type"), event.getData().keySet());
     assertSame(getProject(), event.getProject());
   }

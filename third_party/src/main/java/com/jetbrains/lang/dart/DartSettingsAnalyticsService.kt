@@ -106,7 +106,8 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
     if (!hasTestHook && ApplicationManager.getApplication().isUnitTestMode) return null
 
     return cs.launch {
-      val info = readAction { settingsReportInfo() } ?: return@launch
+      // A call that sees the settings event claimed can't report it, so it doesn't read the settings.
+      val info = readAction { settingsReportInfo(withSettings = !claimed.get()) } ?: return@launch
       val reportSettings = claimed.compareAndSet(false, true)
       val events = generateSequence { pendingEvents.poll() }.toList()
       if (!reportSettings && events.isEmpty()) return@launch
@@ -139,7 +140,7 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
    * the wizard is still setting it up), no SDK, no module with Dart enabled, or an SDK too old to run the DTD, which
    * delivers analytics events (fixing it later can still report).
    */
-  private fun settingsReportInfo(): SettingsReportInfo? {
+  private fun settingsReportInfo(withSettings: Boolean): SettingsReportInfo? {
     if (project.isDisposed || !project.isInitialized) return null
     val sdk = DartSdk.getDartSdk(project) ?: return null
     if (!DartToolingDaemonService.isDartSdkVersionSufficient(sdk)) return null
@@ -150,6 +151,7 @@ class DartSettingsAnalyticsService private constructor(private val project: Proj
       sdk.version,
       DartConfigurable.isExperimentalLspFeaturesSettingEnabled(project),
       DartFullLspMode.isEnabled(),
+      if (withSettings) DartSettingsAnalytics.values(project, sdk.homePath) else emptyMap(),
     )
   }
 

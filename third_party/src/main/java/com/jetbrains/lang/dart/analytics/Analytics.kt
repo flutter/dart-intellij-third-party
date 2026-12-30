@@ -629,13 +629,26 @@ object Analytics {
 
   @JvmStatic
   fun recordRunOrDebugSession(mechanism: String, executor: Executor, project: Project?) {
-    val type = if (executor.id == DefaultDebugExecutor.EXECUTOR_ID) {
+    report(SessionData(sessionTypeFor(executor), mechanism, project))
+  }
+
+  /**
+   * Reports a test session ([AnalyticsConstants.MECHANISM_TESTS]) with which tests it runs: [testScope] is one of the
+   * `AnalyticsConstants.TEST_SCOPE_*` values. Never a test's name or a path.
+   */
+  @JvmStatic
+  fun recordTestSession(testScope: String, executor: Executor, project: Project?) {
+    val data = SessionData(sessionTypeFor(executor), AnalyticsConstants.MECHANISM_TESTS, project)
+    data.add(AnalyticsConstants.TEST_SCOPE, testScope)
+    report(data)
+  }
+
+  private fun sessionTypeFor(executor: Executor): String =
+    if (executor.id == DefaultDebugExecutor.EXECUTOR_ID) {
       AnalyticsConstants.DEBUG_SESSION_TYPE
     } else {
       AnalyticsConstants.RUN_SESSION_TYPE
     }
-    report(SessionData(type, mechanism, project))
-  }
 
   @JvmStatic
   fun updateEnvironment(commandLine: GeneralCommandLine) {
@@ -849,7 +862,7 @@ object AnalyticsConstants {
   val CUSTOM_NAME = BooleanValue("custom_name")
 
   /**
-   * The new value of a boolean setting reported by [SettingsChangeData].
+   * The new value of a boolean setting reported by [SettingsChangeData], or of a toggle reported as an action event.
    */
   @JvmField
   val ENABLED = BooleanValue("enabled")
@@ -908,6 +921,74 @@ object AnalyticsConstants {
 
   /** A rerun of a test run's failed tests ("Rerun Failed Tests"), which doesn't go through the test configuration. */
   const val MECHANISM_TESTS_RERUN = "tests_rerun"
+
+  /**
+   * Which tests a test session ([MECHANISM_TESTS]) runs: one of the `TEST_SCOPE_*` values. The key and the values are
+   * the Flutter plugin's, so that the two plugins' test sessions read alike.
+   */
+  @JvmField
+  val TEST_SCOPE = StringValue("testScope")
+
+  /** The tests of one file, filtered by name: a group or a single test. */
+  const val TEST_SCOPE_NAME = "name"
+
+  /** All the tests of a file. */
+  const val TEST_SCOPE_FILE = "file"
+
+  /** All the tests of a directory, which may be a whole package. */
+  const val TEST_SCOPE_DIRECTORY = "directory"
+
+  // The plugin's own settings, as fields of the settings event ([SettingsData]): see `DartSettingsAnalytics`. The two
+  // that the Dart settings page owns are also the value of their [SettingsChangeData] event. Fixed values only.
+
+  /**
+   * "Check for SDK updates": one of the `SDK_UPDATE_CHECK_*` values. Left out when the Dart SDK is part of a Flutter
+   * SDK, where the check doesn't apply.
+   */
+  @JvmField
+  val SDK_UPDATE_CHECK = StringValue("sdkUpdateCheck")
+
+  const val SDK_UPDATE_CHECK_OFF = "off"
+  const val SDK_UPDATE_CHECK_STABLE = "stable"
+  const val SDK_UPDATE_CHECK_STABLE_AND_DEV = "stable_and_dev"
+
+  /** Whether the webdev port isn't the default one. Never the port. */
+  @JvmField
+  val CUSTOM_WEBDEV_PORT = BooleanValue("customWebdevPort")
+
+  /** "Insert default argument values" (code completion). */
+  @JvmField
+  val INSERT_DEFAULT_ARG_VALUES = BooleanValue("insertDefaultArgValues")
+
+  /** Code folding: collapse parts by default. */
+  @JvmField
+  val COLLAPSE_PARTS = BooleanValue("collapseParts")
+
+  /** Code folding: collapse generic parameters by default. */
+  @JvmField
+  val COLLAPSE_GENERIC_PARAMETERS = BooleanValue("collapseGenericParameters")
+
+  /** Inlay hints: closing labels. */
+  @JvmField
+  val CLOSING_LABEL_HINTS = BooleanValue("closingLabelHints")
+
+  /** Inlay hints: parameter names, as one of the `PARAMETER_NAME_HINTS_*` values. */
+  @JvmField
+  val PARAMETER_NAME_HINTS = StringValue("parameterNameHints")
+
+  const val PARAMETER_NAME_HINTS_NONE = "none"
+  const val PARAMETER_NAME_HINTS_LITERAL = "literal"
+  const val PARAMETER_NAME_HINTS_ALL = "all"
+
+  /** Inlay hints: types (the parent checkbox, not its options). */
+  @JvmField
+  val TYPE_HINTS = BooleanValue("typeHints")
+
+  /** The Dart code style's line length, as a bucket: `80`, `100`, `120` or [LINE_LENGTH_OTHER]. No other number. */
+  @JvmField
+  val LINE_LENGTH = StringValue("lineLength")
+
+  const val LINE_LENGTH_OTHER = "other"
 }
 
 sealed class DataValue<T>(val name: String) {

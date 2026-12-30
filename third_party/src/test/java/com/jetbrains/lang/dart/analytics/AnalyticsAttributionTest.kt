@@ -71,6 +71,28 @@ class AnalyticsAttributionTest : BasePlatformTestCase() {
     )
   }
 
+  fun testSettingsDataCarriesThePluginSettings() {
+    // The number isn't expected below: only on/off and fixed text values are copied into the event.
+    val settings = mapOf("typeHints" to true, "lineLength" to "100", "aNumber" to 4321)
+    val info = settingsReportInfo().copy(settings = settings)
+
+    val data = buildSettingsData(project, info, productCode = "IU", pluginVersion = versions()).data
+
+    assertEquals(
+      mapOf(
+        "type" to "settings",
+        "id" to "settings",
+        "experimentalLspFeaturesEnabled" to false,
+        "fullLspModeEnabled" to false,
+        "sdkVersion" to "3.14.0",
+        "productCode" to "IU",
+        "typeHints" to true,
+        "lineLength" to "100",
+      ),
+      data,
+    )
+  }
+
   fun testSettingsDataDefaultsToLiveValues() {
     val data = buildSettingsData(project, settingsReportInfo()).data
 

@@ -19,7 +19,9 @@ SDK discovery and validation, SDK update checks, and the Dart settings page.
 - `DartSdkUpdateOption`: update-check channel (`DoNotCheck`, `Stable`, `StableAndDev`).
 - `DartConfigurable` (+ `.form`): the Dart settings page. Also exposes project flags such as
   `isExperimentalLspFeaturesEnabled`, `isExperimentalLspFeaturesSettingEnabled`,
-  `isLspCodeActionsEnabled`, and the webdev port.
+  `isLspCodeActionsEnabled`, and the webdev port. Applying a change to the experimental LSP
+  features (in Bridge mode), the SDK update check or the webdev port reports a `settings_change`
+  analytics event (see [analytics](../analytics/ABOUT.md)).
 
 ## Invariants
 - `DartSdkLibraryPresentationProvider` and `DartPackagesLibraryType` are registered in

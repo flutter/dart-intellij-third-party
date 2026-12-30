@@ -70,7 +70,11 @@ class DartSettingsAnalyticsServiceTest : BasePlatformTestCase() {
     PlatformTestUtil.waitWithEventsDispatching("The settings event wasn't reported", { reports.isNotEmpty() }, 10)
     val info = reports.single()
     assertTrue(info.dartSupportEnabled)
-    assertEquals(DartSdk.getDartSdk(project)?.version, info.sdkVersion)
+    val sdk = requireNotNull(DartSdk.getDartSdk(project))
+    assertEquals(sdk.version, info.sdkVersion)
+    // The plugin's other settings come along; DartSettingsAnalyticsTest checks their values.
+    assertEquals(DartSettingsAnalytics.values(project, sdk.homePath), info.settings)
+    assertFalse(info.settings.isEmpty())
   }
 
   fun testReportsWhenTheDartSdkLibraryAppearsAfterTheDependency() {
