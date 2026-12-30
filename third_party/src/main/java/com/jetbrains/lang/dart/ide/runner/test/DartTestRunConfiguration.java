@@ -17,6 +17,7 @@ import com.jetbrains.lang.dart.ide.runner.base.DartRunConfigurationBase;
 import com.jetbrains.lang.dart.ide.runner.test.ui.DartTestConfigurationEditorForm;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 public class DartTestRunConfiguration extends DartRunConfigurationBase {
 
@@ -38,8 +39,25 @@ public class DartTestRunConfiguration extends DartRunConfigurationBase {
 
   @Override
   public @Nullable RunProfileState getState(@NotNull Executor executor, @NotNull ExecutionEnvironment env) throws ExecutionException {
-    Analytics.recordRunOrDebugSession(AnalyticsConstants.MECHANISM_TESTS, executor, getProject());
+    Analytics.recordTestSession(analyticsScopeFor(myRunnerParameters.getScope()), executor, getProject());
     return new DartTestRunningState(env);
+  }
+
+  /**
+   * The {@code testScope} that a session with this scope reports. Written out, so that renaming an enum constant doesn't
+   * change what is reported.
+   */
+  @VisibleForTesting
+  @SuppressWarnings("removal") // GROUP and METHOD are named, so that the switch needs no default.
+  static @NotNull String analyticsScopeFor(@NotNull DartTestRunnerParameters.Scope scope) {
+    // No default: a new scope doesn't compile until it is given a value here.
+    return switch (scope) {
+      case FOLDER -> AnalyticsConstants.TEST_SCOPE_DIRECTORY;
+      case FILE -> AnalyticsConstants.TEST_SCOPE_FILE;
+      // The last three aren't normally a configuration's scope, and filter by name too: setScope replaces the deprecated
+      // GROUP and METHOD, and MULTIPLE_NAMES is set on a rerun's own copy.
+      case GROUP_OR_TEST_BY_NAME, GROUP, METHOD, MULTIPLE_NAMES -> AnalyticsConstants.TEST_SCOPE_NAME;
+    };
   }
 
   @Override

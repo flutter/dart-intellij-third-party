@@ -109,6 +109,12 @@ internal fun buildSettingsData(
 ): SettingsData {
   val settingsData = SettingsData(project)
   settingsData["experimentalLspFeaturesEnabled"] = info.experimentalLspFeaturesEnabled
+  for ((field, value) in info.settings) {
+    when (value) {
+      is Boolean -> settingsData[field] = value
+      is String -> settingsData[field] = value
+    }
+  }
   settingsData.add(AnalyticsConstants.SDK_VERSION, info.sdkVersion)
   settingsData.add(AnalyticsConstants.PRODUCT_CODE, productCode)
   pluginVersion(AnalyticsConstants.DART_PLUGIN_ID)?.let { settingsData.add(AnalyticsConstants.DART_PLUGIN_VERSION, it) }
@@ -121,7 +127,9 @@ internal data class SettingsReportInfo(
   val sdk: DartSdk?,
   val dartSupportEnabled: Boolean,
   val sdkVersion: String,
-  val experimentalLspFeaturesEnabled: Boolean
+  val experimentalLspFeaturesEnabled: Boolean,
+  /** The plugin's other settings, by field name: see [DartSettingsAnalytics.values]. */
+  val settings: Map<String, Any> = emptyMap(),
 )
 
 @VisibleForTesting

@@ -51,11 +51,31 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
   process starts (new projects, analysis-server restarts, later DTD and child-process starts) and a
   pending consent prompt. Processes that already started (the analysis server, the project DTD)
   keep the suppressed environment they started with.
-- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`):
+- Starting a run or debug session reports a session event (`Analytics.recordRunOrDebugSession`,
+  or `Analytics.recordTestSession` for `tests`):
   `type` is `debug_session` for the Debug executor and `run_session` for any other, and `id`
   says what was started: `app`, `tests`, `remote` or `web` (reported from the run
   configuration's `getState`), or `tests_rerun` for Rerun Failed Tests (from
   `DartTestRerunner.execute`).
+  - A `tests` session also carries `testScope`, from the test configuration's scope:
+    `directory` (all in a folder, which may be the whole package), `file` (all in a file) or
+    `name` (a test group or a single test, by name). The key and the values are the Flutter
+    plugin's. Never the test's name or a path.
+    - `name` is a configuration made from a place inside a `test` or `group` call, a later
+      launch of that configuration, or one edited by hand. The place can be the caret (the
+      context menu or the Run shortcut), a node of the test tree, or the Flutter plugin's
+      gutter icon. The Dart plugin adds no gutter icons for tests, but the Flutter plugin's
+      also shows in a package that doesn't use Flutter when the project's Dart SDK is a Flutter
+      SDK's, and a click then launches a Dart test configuration (read from both plugins'
+      sources, not run). `testScope` doesn't say which of these started the run.
+    - Name or tag filters typed into the configuration's test runner options aren't reflected:
+      a `file` or `directory` session may run fewer tests than its scope says.
+    - With the registry flag `dart.projects.without.pubspec` and a target name, a `directory`
+      session runs that target, not the folder.
+    - It is the configuration's scope when the session is launched: a launch that then fails
+      (the process can't be started, say) has still reported it.
+    - `tests_rerun` has no `testScope`. A rerun always runs the failed tests by name, whatever
+      the scope of the run they came from.
   - A rerun has a run profile of its own, which doesn't go through the test configuration, so
     it is reported separately: test sessions are `tests` plus `tests_rerun`. Like the others,
     it is reported when it is launched, before its process starts, so a launch that then
@@ -65,6 +85,46 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     (flutter/dart-intellij-third-party#962).
   - A tab that a rerun produced reruns that rerun: its own Rerun button, and auto-test, each
     report `tests_rerun` again, as they report `tests` again on a normal test tab.
+- The settings event (`type=settings`) also carries the plugin's own settings, read by
+  `DartSettingsAnalytics.values`. Fixed values only: never the SDK's path, the port or the line
+  length itself.
+  - `sdkUpdateCheck`: "Check for SDK updates" on the Dart settings page: `off`, `stable` or
+    `stable_and_dev`. Left out when the project's Dart SDK is part of a Flutter SDK, where the
+    page disables the check.
+    - `off` is often not the user's choice. The option is IDE-wide, and the Flutter plugin
+      sets it to off each time its own settings page is applied with a valid SDK (read from
+      the Flutter plugin's `FlutterSdkUtil`, not run). So in an IDE where that has happened,
+      the Dart projects that don't use a Flutter SDK report `off`, until the user turns the
+      check on again on the Dart page.
+  - `customWebdevPort`: whether the webdev port on that page isn't the default one.
+  - `insertDefaultArgValues`: "Insert default argument values" (Code Completion).
+  - `collapseParts` and `collapseGenericParameters`: the two Dart options of Code Folding.
+  - `closingLabelHints`, `typeHints` and `parameterNameHints` (`none`, `literal` or `all`): the
+    Dart checkboxes of Inlay Hints. `typeHints` is the parent checkbox only, not its five
+    options.
+  - `lineLength`: the Dart code style's line length, as `80`, `100`, `120` or `other`. It is
+    the IDE's setting, not the width the formatter ends up using: a `formatter.page_width` in
+    `analysis_options.yaml` overrides it, and a scheme edited by hand to hold no margin reports
+    `other` while the formatter uses its default.
+  - These are the values read when Dart support is first found usable in the project session,
+    just before the event is built (the wait for the analytics configuration comes between). A
+    change made later shows in the next session's event.
+  - The webdev port is per project, and the line length follows the project's code style
+    scheme. The rest are IDE-wide, so every project of an IDE session reports the same values
+    for them.
+  - A setting that can't be read is left out of the event.
+- Three settings of the Dart settings page report a `settings_change` event when a change to
+  them is applied (`DartConfigurable.apply`), with the value changed to:
+  `id=experimental_lsp_features` with `enabled` and `sdkVersion`, `id=sdk_update_check` with
+  `sdkUpdateCheck`, and `id=webdev_port` with `customWebdevPort` (a change from one custom port
+  to another reports `true` again). Only a value that was stored is reported. The page's other
+  changes (the SDK path, enabling Dart, the modules) report no such event.
+  - `sdk_update_check` counts changes applied on this page, not every change. The Flutter
+    plugin's write of `off` (above) reports nothing. And the page itself selects "stable and
+    dev" when the SDK path typed is a dev build's: with the check on, applying that reports
+    `stable_and_dev` though the user didn't touch the option.
+  - The settings on the platform's pages (completion, folding, inlay hints, code style) report
+    no change event: they show in the settings event only.
 - The Dart project wizard reports one `project_wizard` event (`id=dart_create`) per project or
   module it sets up, from `DartModuleBuilder` (the New Project / New Module wizard and the
   WebStorm-style generator both go through its `setupProject`):
@@ -206,6 +266,34 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     refactoring that has problems.
   - `DartWebdevNotification`: the notification that the webdev server's output has errors or
     warnings. `Dart.webdev.open` is a click on "Open Dart Webdev Server".
+- The Dart Analysis tool window reports two more action events, from
+  [errorTreeView](../ide/errorTreeView/ABOUT.md), next to those of its toolbar and table actions
+  (`dart.problems.view.*`). Never a problem's message or a file name.
+  - `dart.problems.view.autoscrollToSource`, with `place=DartProblemsView` (the toolbar's, as
+    for its other actions): a click on the toolbar's autoscroll-to-source toggle (labelled
+    "Navigate with Single Click" on the 2026.1 platform), with `enabled`, the state it was
+    switched to. The toggle is the platform's own action and doesn't pass its event on, so the
+    place is a constant, not read from the click.
+  - `dart.problems.view.show`, with `place=DartAnalysisToolWindow` (not the toolbar's place):
+    the tool window went from hidden to visible. `toolWindowShown`, the callback it is reported
+    from, doesn't say why, so this is not a count of user opens. It is also reported when the
+    window is shown automatically, and when the user moves the window to another side, changes
+    its view mode or switches layouts (read from the 2026.1 platform, not run).
+  - The automatic show comes when the window's content is first created: usually soon after
+    the project opens, but it can be later in the session. The plugin re-opens the window if it
+    was visible when the project was closed, which is the default for a new project, and the
+    platform restores it from its saved layout (read from the 2026.1 platform, not run).
+  - The causes could be told apart later: `stateChanged` on the same listener has an event
+    type that names the operation (activated, made available, anchor or layout changed), though
+    not who asked for it. Which shows carry which type wasn't traced, and it isn't used here.
+  - A show that comes before the session's analytics configuration has resolved isn't sent,
+    and the automatic one can be that early. So automatic shows are counted only in part; how
+    large that part is isn't known (not measured).
+  - A user who never hides the window reports no show that they made themselves.
+  - "Open Dart Analysis" on the analysis-errors notification reports its own click
+    (`Dart.analysis.open`), and a show as well if the window was hidden. The Flutter plugin's
+    "View Issues" link on its "Reload not performed" notification opens this window too: that
+    is a show here, next to the Flutter plugin's own click event.
 - Following a file link in a console reports an action event with `place=DartConsole` and
   `id=Dart.console.openFile`, from `DartConsoleLinks` in [runner](../ide/runner/ABOUT.md): the
   links that `DartConsoleFilter` (`file:`, `dart:` and `package:` references) and
