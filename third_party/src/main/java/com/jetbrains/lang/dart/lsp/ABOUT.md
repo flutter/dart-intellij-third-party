@@ -15,7 +15,7 @@ on the existing [analyzer](../analyzer/ABOUT.md) connection.
   `LspCommunicationChannel.Socket(port, startProcess = false)`, populates `processId` and `rootUri`/`rootPath`
   in `createInitializeParams()`, advertises Dart's `codeActionKind.valueSet`,
   `experimental.supportsWindowShowMessageRequest`, and `initializationOptions.allowOpenUri`, provides
-  pre-switchover `createFullLspCommandLine` and `computeRoots` helpers, and defines
+  pre-switchover `createFullLspCommandLine` and `computeRoots` helpers, and defines `DartLspDiagnosticsSupport`,
   `DartLspCodeActionsSupport` (excludes `source` / `source.*` code actions from `Alt+Enter` intentions),
   `DartLspCompletionSupport`, `DartLspSemanticTokensSupport`, and `DartLsp4jClient` (which handles
   `publishDiagnostics`, `publishClosingLabels`, modal-safe `window/showMessageRequest`, and `dart/openUri`).
