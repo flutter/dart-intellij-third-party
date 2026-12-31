@@ -40,9 +40,16 @@ import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.platform.dartlsp.api.customization.LspCallHierarchySupport
 import com.intellij.platform.dartlsp.api.customization.LspSignatureHelpSupport
+import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.DefinitionsScopedSearch
 import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.testFramework.PlatformTestUtil
 import com.jetbrains.lang.dart.DartLanguage
+import com.jetbrains.lang.dart.ide.errorTreeView.DartProblemsView
+import org.dartlang.analysis.server.protocol.AnalysisError
+import org.dartlang.analysis.server.protocol.AnalysisErrorSeverity
+import org.dartlang.analysis.server.protocol.AnalysisErrorType
+import org.dartlang.analysis.server.protocol.Location
 import com.jetbrains.lang.dart.psi.DartClass
 import com.jetbrains.lang.dart.sdk.DartConfigurable
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
@@ -4142,6 +4149,94 @@ class DartBridgeLspServerTest : DartCodeInsightFixtureTestCase() {
         } finally {
             DartConfigurable.setExperimentalLspFeaturesEnabled(project, previousExperimental)
         }
+    }
+
+    fun testInitializeReanalysisDoesNotWipeFreshDiagnosticsViaDeferredClear() {
+        val file = myFixture.addFileToProject("reanalyze.dart", "void main() { broken }").virtualFile
+        val problemsView = DartProblemsView.getInstance(project)
+        val das = DartAnalysisServerService.getInstance(project)
+        val serviceClass = DartAnalysisServerService::class.java
+        val initDoneField = serviceClass.getDeclaredField("myInitializationOnServerStartupDone").apply { isAccessible = true }
+        val originalInitDone = initDoneField.getBoolean(das)
+
+        try {
+            initDoneField.setBoolean(das, true)
+            bridgeServer.isLspHighlightingEnabled = { false }
+            project.getService(DartBridgeLspServerManager::class.java).requestReanalyzeOnNextClientInitialize()
+
+            requestObserver = { req ->
+                if (req.get("method")?.asString == "analysis.reanalyze") {
+                    // Simulate DAS publishing fresh diagnostics immediately upon receiving analysis.reanalyze,
+                    // before any deferred invokeLater(ModalityState.nonModal()) tasks run on the EDT.
+                    val error = AnalysisError(
+                        AnalysisErrorSeverity.ERROR,
+                        AnalysisErrorType.SYNTACTIC_ERROR,
+                        Location(file.path, 14, 6, 1, 15, 1, 21),
+                        "Undefined name 'broken'",
+                        null,
+                        "undefined_identifier",
+                        null,
+                        null,
+                        false
+                    )
+                    problemsView.updateErrorsForFile(file.path, listOf(error))
+                }
+            }
+
+            bridgeServer.initialize(InitializeParams()).get(5, TimeUnit.SECONDS)
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+            assertEquals(
+                listOf("server.setClientCapabilities", "analysis.reanalyze"),
+                capturedRequests.map { it.get("method")?.asString }
+            )
+            assertTrue(
+                "Freshly published diagnostics must not be wiped by a deferred nonModal clearAllErrors()",
+                problemsView.hasErrorsInScope(GlobalSearchScope.fileScope(project, file))
+            )
+        } finally {
+            requestObserver = null
+            initDoneField.setBoolean(das, originalInitDone)
+            problemsView.clearAll()
+        }
+    }
+
+    fun testIdenticalErrorsAreReprocessedAfterLspSettingChanged() {
+        val file = myFixture.addFileToProject("toggle.dart", "void main() { broken }").virtualFile
+        val das = DartAnalysisServerService.getInstance(project)
+        val error = AnalysisError(
+            AnalysisErrorSeverity.ERROR,
+            AnalysisErrorType.SYNTACTIC_ERROR,
+            Location(file.path, 14, 6, 1, 15, 1, 21),
+            "Undefined name 'broken'",
+            null,
+            "undefined_identifier",
+            null,
+            null,
+            false
+        )
+        val errors = listOf(error)
+
+        das.onLspDiagnosticsUpdated(file.path, errors)
+        assertTrue(das.hasErrorsHashForFile(file.path))
+
+        das.onExperimentalLspSettingChanged()
+        assertFalse(
+            "Error hashes must be forgotten so identical errors are re-processed",
+            das.hasErrorsHashForFile(file.path)
+        )
+
+        das.onLspDiagnosticsUpdated(file.path, errors)
+        assertTrue(das.hasErrorsHashForFile(file.path))
+    }
+
+    fun testReanalyzeRequestIsConsumedOnce() {
+        val manager = project.getService(DartBridgeLspServerManager::class.java)
+        assertFalse(manager.consumeReanalyzeOnNextClientInitialize())
+
+        manager.requestReanalyzeOnNextClientInitialize()
+        assertTrue(manager.consumeReanalyzeOnNextClientInitialize())
+        assertFalse("Re-analysis must only be triggered once per request", manager.consumeReanalyzeOnNextClientInitialize())
     }
 
     private class MockLanguageClient : DartLanguageClient {
