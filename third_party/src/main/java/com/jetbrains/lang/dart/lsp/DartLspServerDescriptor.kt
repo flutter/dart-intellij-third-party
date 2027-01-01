@@ -446,6 +446,9 @@ class DartLspServerDescriptor(project: Project) :
         /**
          * Collects local content roots of Dart-enabled modules (mirroring `DartServerRootsHandler`),
          * falling back to [Project.getBaseDirectories] when no local Dart module roots exist.
+         *
+         * Results are sorted by [VirtualFile.getPath] so root order stays stable for both
+         * `LspServerManagerImpl`'s order-sensitive server ID and `DartLspService`'s restart check.
          */
         internal fun computeRoots(project: Project): Array<VirtualFile> =
             ApplicationManager.getApplication().runReadAction(Computable {
@@ -462,11 +465,8 @@ class DartLspServerDescriptor(project: Project) :
                         }
                     }
                 }
-                if (dartRoots.isNotEmpty()) {
-                    dartRoots.toTypedArray()
-                } else {
-                    project.getBaseDirectories().toTypedArray()
-                }
+                val roots = if (dartRoots.isNotEmpty()) dartRoots else project.getBaseDirectories()
+                roots.sortedBy { it.path }.toTypedArray()
             })
 
         /**
