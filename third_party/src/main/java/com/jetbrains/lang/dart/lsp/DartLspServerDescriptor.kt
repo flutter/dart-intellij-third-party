@@ -18,6 +18,7 @@ import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ApplicationNamesInfo
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.BaseProjectDirectories.Companion.getBaseDirectories
@@ -36,9 +37,11 @@ import com.intellij.platform.dartlsp.api.Lsp4jClient
 import com.intellij.platform.dartlsp.api.Lsp4jServer
 import com.intellij.platform.dartlsp.api.LspCommunicationChannel
 import com.intellij.platform.dartlsp.api.LspServer
+import com.intellij.platform.dartlsp.api.LspServerDescriptor
 import com.intellij.platform.dartlsp.api.LspServerListener
+import com.intellij.platform.dartlsp.api.LspServerManager
 import com.intellij.platform.dartlsp.api.LspServerNotificationsHandler
-import com.intellij.platform.dartlsp.api.ProjectWideLspServerDescriptor
+import com.intellij.platform.dartlsp.api.LspServerState
 import com.jetbrains.lang.dart.analyzer.DartLocalFileInfo
 import com.jetbrains.lang.dart.analyzer.getDartFileInfo
 import com.jetbrains.lang.dart.ide.errorTreeView.DartProblemsView
@@ -99,6 +102,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.util.execution.ParametersListUtil
 import com.intellij.util.io.URLUtil
 import com.jetbrains.lang.dart.DartBundle
+import com.jetbrains.lang.dart.DartEditorListener
 import com.jetbrains.lang.dart.DartFileType
 import com.jetbrains.lang.dart.analytics.Analytics
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
@@ -137,15 +141,31 @@ import java.util.concurrent.CompletableFuture
 import javax.swing.Icon
 
 /**
- * Configuration descriptor that defines how the JetBrains LSP client communicates with the Dart Bridge server.
+ * Configuration descriptor that defines how the JetBrains LSP client communicates with the Dart Analysis Server.
  *
- * This descriptor specifies:
- * 1. Which files are supported (only `.dart` files).
- * 2. The communication channel to use (a TCP Socket channel using the dynamically allocated port of [DartBridgeLspServerManager]).
- *    `startProcess = false` tells the platform that the server is already running internally, so it only needs to connect.
- * 3. The LSP feature customizations (e.g. enabling/disabling hover support dynamically based on settings).
+ * Supports two transport modes controlled by [DartFullLspMode]:
+ * - **Full LSP mode**: launches `dart language-server --protocol=lsp` directly over [LspCommunicationChannel.StdIO].
+ * - **Bridge mode**: connects over a loopback [LspCommunicationChannel.Socket] (`startProcess = false`)
+ *   to the in-process [DartBridgeLspServerManager].
  */
-class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor(project, "Dart (Bridge)") {
+class DartLspServerDescriptor(project: Project) :
+    LspServerDescriptor(project, presentableName(), *initialRoots(project)) {
+
+    internal val isFullLsp: Boolean = DartFullLspMode.isEnabled()
+    internal val sdkHomePath: String?
+    internal val sdkVersion: String?
+
+    init {
+        val sdk = if (isFullLsp) {
+            ApplicationManager.getApplication().runReadAction(Computable<DartSdk?> {
+                if (project.isDisposed) null else DartSdk.getDartSdk(project)
+            })
+        } else {
+            null
+        }
+        sdkHomePath = sdk?.homePath
+        sdkVersion = sdk?.version
+    }
 
     override val lsp4jServerClass: Class<out Lsp4jServer> = DartLanguageServer::class.java
 
@@ -160,8 +180,40 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
             if (dtdUri != null) {
                 DartLspService.connectToDtd(project, dtdUri)
             }
+
+            if (isFullLsp && !project.isDisposed) {
+                ApplicationManager.getApplication().invokeLater({
+                    if (!project.isDisposed) {
+                        val problemsView = DartProblemsView.getInstance(project)
+                        problemsView.clearNotifications()
+                        problemsView.setCurrentFile(DartEditorListener.getCurrentOpenFile(project))
+                    }
+                }, ModalityState.nonModal(), project.disposed)
+            }
+        }
+
+        override fun serverStopped(shutdownNormally: Boolean) {
+            if (!isFullLsp || project.isDisposed || hasOtherRunningServer()) return
+            project.serviceIfCreated<DartLspConfigurationSync>()?.serverStopped()
+            if (project.isOpen) {
+                ApplicationManager.getApplication().invokeLater({
+                    if (project.isDisposed || hasOtherRunningServer()) return@invokeLater
+                    if (shutdownNormally) {
+                        project.serviceIfCreated<DartProblemsView>()?.clearAll()
+                    } else {
+                        val problemsView = DartProblemsView.getInstance(project)
+                        problemsView.clearAll()
+                        problemsView.showErrorNotificationTerse(DartBundle.message("analysis.server.terminated"))
+                    }
+                }, ModalityState.nonModal(), project.disposed)
+            }
         }
     }
+
+    private fun hasOtherRunningServer(): Boolean =
+        project.serviceIfCreated<LspServerManager>()
+            ?.getServersForProvider(DartLspServerSupportProvider::class.java)
+            ?.any { it.descriptor !== this && it.state == LspServerState.Running } == true
 
     override fun createInitializeParams(): InitializeParams =
         super.createInitializeParams().also { populateRequiredInitializeParams(it, roots.asList()) }
@@ -223,6 +275,17 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
         return DartAnalysisServerService.isFileNameRespectedByAnalysisServer(file.name)
     }
 
+    @Throws(ExecutionException::class)
+    override fun createCommandLine(): GeneralCommandLine {
+        val sdk = ApplicationManager.getApplication().runReadAction(Computable<DartSdk?> {
+            if (project.isDisposed) null else DartSdk.getDartSdk(project)
+        }) ?: throw ExecutionException("Dart SDK is not configured for project ${project.name}")
+        val suppressAnalytics = Analytics.getConfiguration(sdk, project).suppressAnalytics
+        // Inherit the IDE's working directory (like legacy DAS, DTD, and DevTools; see #922)
+        // so Windows does not lock the SDK or project directory while the server runs.
+        return createFullLspCommandLine(sdk, suppressAnalytics)
+    }
+
     /**
      * Re-implements [LspServerDescriptor.getFileUri] to preserve uppercase Windows drive letters (`C:`).
      *
@@ -246,6 +309,9 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
 
     override val lspCommunicationChannel: LspCommunicationChannel
         get() {
+            if (isFullLsp) {
+                return LspCommunicationChannel.StdIO
+            }
             val manager = project.getService(DartBridgeLspServerManager::class.java)
             val port = manager.port
             // The JetBrains LSP framework calls this getter to determine how to connect to the server.
@@ -358,6 +424,12 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
     }
 
     companion object {
+        private fun presentableName(): String =
+            if (DartFullLspMode.isEnabled()) "Dart Analysis Server" else "Dart (Bridge)"
+
+        private fun initialRoots(project: Project): Array<VirtualFile> =
+            if (DartFullLspMode.isEnabled()) computeRoots(project) else project.getBaseDirectories().toTypedArray()
+
         private val DART_CODE_ACTION_KINDS = listOf(
             CodeActionKind.Empty,
             CodeActionKind.QuickFix,
@@ -374,6 +446,9 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
         /**
          * Collects local content roots of Dart-enabled modules (mirroring `DartServerRootsHandler`),
          * falling back to [Project.getBaseDirectories] when no local Dart module roots exist.
+         *
+         * Results are sorted by [VirtualFile.getPath] so root order stays stable for both
+         * `LspServerManagerImpl`'s order-sensitive server ID and `DartLspService`'s restart check.
          */
         internal fun computeRoots(project: Project): Array<VirtualFile> =
             ApplicationManager.getApplication().runReadAction(Computable {
@@ -390,11 +465,8 @@ class DartLspServerDescriptor(project: Project) : ProjectWideLspServerDescriptor
                         }
                     }
                 }
-                if (dartRoots.isNotEmpty()) {
-                    dartRoots.toTypedArray()
-                } else {
-                    project.getBaseDirectories().toTypedArray()
-                }
+                val roots = if (dartRoots.isNotEmpty()) dartRoots else project.getBaseDirectories()
+                roots.sortedBy { it.path }.toTypedArray()
             })
 
         /**

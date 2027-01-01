@@ -25,6 +25,8 @@ import com.jetbrains.lang.dart.DartSettingsAnalyticsService;
 import com.jetbrains.lang.dart.analytics.AnalyticsConstants;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.flutter.FlutterUtil;
+import com.jetbrains.lang.dart.lsp.DartFullLspMode;
+import com.jetbrains.lang.dart.lsp.DartLspService;
 import com.jetbrains.lang.dart.sdk.*;
 import com.jetbrains.lang.dart.util.PubspecYamlUtil;
 import icons.DartIcons;
@@ -248,7 +250,12 @@ public final class DartEditorNotificationsProvider implements EditorNotification
         DartSdkLibUtil.enableDartSdk(myModule);
       });
 
-      DartAnalysisServerService.getInstance(project).serverReadyForRequest();
+      if (DartFullLspMode.isEnabled()) {
+        DartLspService.ensureServerStarted(project);
+      }
+      else {
+        DartAnalysisServerService.getInstance(project).serverReadyForRequest();
+      }
 
       final DartSdk sdk = DartSdk.getDartSdk(project);
       if (sdk != null && DartSdkLibUtil.isDartSdkEnabled(myModule)) {

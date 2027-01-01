@@ -10,7 +10,9 @@ import com.intellij.platform.dartlsp.api.LspServerManager;
 import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
+import com.jetbrains.lang.dart.lsp.DartFullLspMode;
 import com.jetbrains.lang.dart.lsp.DartLspServerSupportProvider;
+import com.jetbrains.lang.dart.lsp.DartLspService;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -25,10 +27,15 @@ public class RestartDartAnalysisServerAction extends DumbAwareAction {
   public void actionPerformed(@NotNull AnActionEvent e) {
     final Project project = getEventProject(e);
     if (project != null) {
-      LspServerManager.getInstance(project).stopAndRestartIfNeeded(DartLspServerSupportProvider.class);
-      DartAnalysisServerService.getInstance(project).restartServer();
-      // The list of projects was probably lost when the server crashed. Prime it with the current project to get the server restarted.
-      DartAnalysisServerService.getInstance(project).serverReadyForRequest();
+      if (DartFullLspMode.isEnabled()) {
+        DartLspService.restartServer(project);
+      }
+      else {
+        LspServerManager.getInstance(project).stopAndRestartIfNeeded(DartLspServerSupportProvider.class);
+        DartAnalysisServerService.getInstance(project).restartServer();
+        // The list of projects was probably lost when the server crashed. Prime it with the current project to get the server restarted.
+        DartAnalysisServerService.getInstance(project).serverReadyForRequest();
+      }
 
       Analytics.report(AnalyticsData.forAction(this, e));
     }

@@ -12,6 +12,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.NlsContexts
 import com.intellij.platform.dartlsp.api.LspServer
 import com.intellij.platform.dartlsp.api.LspServerManager
+import com.intellij.platform.dartlsp.api.LspServerState
 import com.intellij.platform.dartlsp.api.customization.LspIntentionAction
 import com.intellij.platform.dartlsp.util.getLsp4jRange
 import com.intellij.psi.PsiDocumentManager
@@ -25,6 +26,7 @@ import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
 import org.eclipse.lsp4j.CodeActionTriggerKind
+import org.jetbrains.annotations.VisibleForTesting
 
 /**
  * Routes Dart refactoring actions (Extract Method, Extract Local Variable, Inline)
@@ -98,9 +100,7 @@ object DartLspRefactoringHelper {
         targetTitles: Set<String>,
         @NlsContexts.DialogTitle progressTitle: String,
         @NlsContexts.DialogTitle errorTitle: String,
-        lspServer: LspServer? = LspServerManager.getInstance(project)
-            .getServersForProvider(DartLspServerSupportProvider::class.java)
-            .firstOrNull(),
+        lspServer: LspServer? = findRunningServer(project),
     ) {
         if (DartSdk.getDartSdk(project) == null) return
         if (!CommonRefactoringUtil.checkReadOnlyStatus(file)) return
@@ -171,6 +171,12 @@ object DartLspRefactoringHelper {
 
         intentionToInvoke.invoke(virtualFile)
     }
+
+    @VisibleForTesting
+    internal fun findRunningServer(project: Project): LspServer? =
+        LspServerManager.getInstance(project)
+            .getServersForProvider(DartLspServerSupportProvider::class.java)
+            .firstOrNull { it.state == LspServerState.Running }
 
     private fun showCannotRefactorErrorHint(
         project: Project,

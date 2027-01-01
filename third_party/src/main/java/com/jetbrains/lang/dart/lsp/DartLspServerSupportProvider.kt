@@ -7,27 +7,36 @@ package com.jetbrains.lang.dart.lsp
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.dartlsp.api.LspServer
 import com.intellij.platform.dartlsp.api.LspServerSupportProvider
 import com.intellij.platform.dartlsp.api.LspServerSupportProvider.LspServerStarter
-import com.intellij.platform.lang.lsWidget.LanguageServiceWidgetItem
+import com.intellij.platform.dartlsp.api.lsWidget.LspServerWidgetItem
+import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService
+import com.jetbrains.lang.dart.sdk.DartConfigurable
+import icons.DartIcons
 
 /**
  * Entry point registered in plugin.xml to declare the JetBrains native LSP server provider for Dart.
  *
- * This class is required by the JetBrains LSP framework to associate [LspServer] instances with a specific provider key.
+ * In Full LSP mode ([DartFullLspMode.isEnabled]), this provider starts the native
+ * `dart language-server --protocol=lsp` server when a supported file is opened and exposes it in
+ * the Language Services status bar widget.
  *
- * Note: While standard providers automatically manage server startup via [fileOpened], this provider ignores automatic
- * startup triggers because the Dart LSP Bridge lifecycle is managed manually by [DartAnalysisServerService] and
- * [DartBridgeLspServerManager]. It also suppresses the default LSP status bar widget by returning an empty list in
- * [createLspWidgetItems].
+ * In Bridge mode (when Full LSP mode is disabled), automatic startup is ignored because the bridge
+ * lifecycle is driven manually by [DartAnalysisServerService] and [DartBridgeLspServerManager],
+ * and the status bar widget is hidden.
  */
 class DartLspServerSupportProvider : LspServerSupportProvider {
     override fun fileOpened(project: Project, file: VirtualFile, serverStarter: LspServerStarter) {
-        // Ignored. The LSP server lifecycle is managed by DartAnalysisServerService.
+        if (!DartFullLspMode.isEnabled()) return
+        if (!DartAnalysisServerService.isFileNameRespectedByAnalysisServer(file.name)) return
+        if (!DartLspService.canStartServer(project)) return
+        serverStarter.ensureServerStarted(DartLspServerDescriptor(project))
     }
 
-    override fun createLspWidgetItems(project: Project, currentFile: VirtualFile?): List<LanguageServiceWidgetItem> {
-        // Hide the status bar widget for the Dart (Bridge) server.
-        return emptyList()
+    override fun createLspServerWidgetItem(lspServer: LspServer, currentFile: VirtualFile?): LspServerWidgetItem? {
+        val descriptor = lspServer.descriptor as? DartLspServerDescriptor ?: return null
+        if (!descriptor.isFullLsp) return null
+        return LspServerWidgetItem(lspServer, currentFile, DartIcons.Dart_16, DartConfigurable::class.java)
     }
 }

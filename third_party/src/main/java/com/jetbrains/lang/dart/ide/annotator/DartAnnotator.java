@@ -23,6 +23,7 @@ import com.jetbrains.lang.dart.fixes.DartQuickFix;
 import com.jetbrains.lang.dart.fixes.DartQuickFixSet;
 import com.jetbrains.lang.dart.highlight.DartSyntaxHighlighterColors;
 import com.jetbrains.lang.dart.ide.errorTreeView.DartProblem;
+import com.jetbrains.lang.dart.lsp.DartFullLspMode;
 import com.jetbrains.lang.dart.psi.DartSymbolLiteralExpression;
 import com.jetbrains.lang.dart.psi.DartTernaryExpression;
 import com.jetbrains.lang.dart.sdk.DartSdk;
@@ -181,7 +182,7 @@ public final class DartAnnotator implements Annotator {
       session.putUserData(DART_HIGHLIGHTING, notYetAppliedHighlighting);
 
       final VirtualFile vFile = element.getContainingFile().getVirtualFile();
-      if (canBeAnalyzedByServer(element.getProject(), vFile)) {
+      if (!DartFullLspMode.isEnabled() && canBeAnalyzedByServer(element.getProject(), vFile)) {
         final DartAnalysisServerService service = DartAnalysisServerService.getInstance(element.getProject());
         if (service.serverReadyForRequest()) {
           service.updateFilesContent();

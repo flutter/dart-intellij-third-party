@@ -114,21 +114,30 @@ class DartLspNativeLaunchTest : BasePlatformTestCase() {
         configureFakeSdk(sdkDir, enableOnModule = false)
 
         val fallbackRoots = DartLspServerDescriptor.computeRoots(project).toList()
-        assertEquals(project.getBaseDirectories().toList(), fallbackRoots)
+        assertEquals(project.getBaseDirectories().sortedBy { it.path }, fallbackRoots)
 
-        val localRootDir = FileUtil.createTempDirectory("dart-lsp-root", null, true)
-        val localRoot = addLocalContentRoot(localRootDir)
+        val parentDir = FileUtil.createTempDirectory("dart-lsp-roots", null, true)
+        val zetaRoot = addLocalContentRoot(File(parentDir, "zeta").apply { mkdirs() })
+        val alphaRoot = addLocalContentRoot(File(parentDir, "alpha").apply { mkdirs() })
 
         // Still disabled on the module, so the fallback remains active.
-        assertEquals(project.getBaseDirectories().toList(), DartLspServerDescriptor.computeRoots(project).toList())
+        assertEquals(
+            project.getBaseDirectories().sortedBy { it.path },
+            DartLspServerDescriptor.computeRoots(project).toList(),
+        )
 
         val undoEnable = WriteAction.compute(ThrowableComputable<Disposable, RuntimeException> {
             DartSdkLibUtil.enableDartSdkAndReturnUndoingDisposable(module)
         })
         try {
             val dartRoots = DartLspServerDescriptor.computeRoots(project).toList()
-            assertTrue("Expected local Dart root $localRoot in $dartRoots", dartRoots.contains(localRoot))
+            assertTrue("Expected local Dart roots in $dartRoots", dartRoots.containsAll(listOf(alphaRoot, zetaRoot)))
             assertTrue("All returned Dart roots must be local", dartRoots.all { it.isInLocalFileSystem })
+            assertEquals("Dart roots should be sorted by path", dartRoots.sortedBy { it.path }, dartRoots)
+            assertTrue(
+                "Expected $alphaRoot before $zetaRoot in $dartRoots",
+                dartRoots.indexOf(alphaRoot) < dartRoots.indexOf(zetaRoot),
+            )
         } finally {
             WriteAction.run<RuntimeException> { Disposer.dispose(undoEnable) }
         }
@@ -239,9 +248,9 @@ class DartLspNativeLaunchTest : BasePlatformTestCase() {
             assertTrue("Expected $expectedBuild in $canonicalExcluded", canonicalExcluded.contains(expectedBuild))
             assertFalse("packages folder must be omitted", canonicalExcluded.contains(expectedPackages))
 
-            // Helper is not wired into buildDartSection until #930.
+            // Bridge mode (the unit-test default) omits analysisExcludedFolders.
             val section = DartLspWorkspaceConfiguration.buildDartSection(project)
-            assertFalse("buildDartSection must not emit analysisExcludedFolders yet", section.has("analysisExcludedFolders"))
+            assertFalse("buildDartSection must not emit analysisExcludedFolders in Bridge mode", section.has("analysisExcludedFolders"))
         } finally {
             WriteAction.run<RuntimeException> { Disposer.dispose(undoEnable) }
         }

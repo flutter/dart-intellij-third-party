@@ -93,6 +93,7 @@ import com.jetbrains.lang.dart.ide.errorTreeView.DartProblemsView;
 import com.jetbrains.lang.dart.ide.template.postfix.DartPostfixTemplateProvider;
 import com.jetbrains.lang.dart.logging.PluginLogger;
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServerManager;
+import com.jetbrains.lang.dart.lsp.DartFullLspMode;
 import com.jetbrains.lang.dart.lsp.DartLspClosingLabel;
 import com.jetbrains.lang.dart.lsp.DartLspClosingLabelsService;
 import com.jetbrains.lang.dart.lsp.DartLspConfigurationSync;
@@ -723,6 +724,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspNavigationEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -743,6 +747,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspCompletionEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -755,6 +762,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspRenameEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -775,6 +785,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspPublishDiagnosticsEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -800,11 +813,17 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspInlayHintsEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     final DartSdk sdk = DartSdk.getDartSdk(project);
     return sdk != null && isDartSdkVersionSufficientForLspInlayHints(sdk.getVersion());
   }
 
   public static boolean isLspReferencesEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -813,6 +832,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspClosingLabelsEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     final DartSdk sdk = DartSdk.getDartSdk(project);
     return sdk != null && isDartSdkVersionSufficientForLspClosingLabels(sdk.getVersion());
   }
@@ -826,6 +848,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspHighlightingEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -834,6 +859,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspHighlightingActive(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!isLspHighlightingEnabled(project)) {
       return false;
     }
@@ -880,6 +908,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public static boolean isLspCodeActionsEnabled(final @NotNull Project project) {
+    if (DartFullLspMode.isEnabled()) {
+      return true;
+    }
     if (!DartConfigurable.isExperimentalLspFeaturesEnabled(project)) {
       return false;
     }
@@ -2381,6 +2412,9 @@ public final class DartAnalysisServerService implements Disposable {
   }
 
   public boolean serverReadyForRequest() {
+    if (DartFullLspMode.isEnabled()) {
+      return false;
+    }
     final DartSdk sdk = DartSdk.getDartSdk(myProject);
     if (sdk == null || !isDartSdkVersionSufficient(sdk)) {
       stopServer();
@@ -2415,9 +2449,9 @@ public final class DartAnalysisServerService implements Disposable {
 
   void stopServer() {
     synchronized (myLock) {
-      // Stop the LSP Bridge Server
+      // Stop the LSP Bridge Server only if a bridge socket was started (never touch native Full LSP servers).
       DartBridgeLspServerManager bridgeManager = myProject.getServiceIfCreated(DartBridgeLspServerManager.class);
-      if (bridgeManager != null) {
+      if (bridgeManager != null && bridgeManager.getPort() != -1) {
         bridgeManager.stopBridgeServer();
       }
       if (myServer != null) {

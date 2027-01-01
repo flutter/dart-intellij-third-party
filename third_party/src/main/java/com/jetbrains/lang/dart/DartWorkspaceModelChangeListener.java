@@ -10,6 +10,8 @@ import com.intellij.platform.workspace.storage.EntityChange;
 import com.intellij.platform.workspace.storage.VersionedStorageChange;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.ide.toolingDaemon.DartToolingDaemonService;
+import com.jetbrains.lang.dart.lsp.DartFullLspMode;
+import com.jetbrains.lang.dart.lsp.DartLspService;
 import com.jetbrains.lang.dart.sdk.DartSdk;
 import com.jetbrains.lang.dart.sdk.DartSdkLibUtil;
 import org.jetbrains.annotations.NotNull;
@@ -65,7 +67,11 @@ public class DartWorkspaceModelChangeListener implements WorkspaceModelChangeLis
   }
 
   private static void onDartSdkLibraryChanged(@NotNull Project project) {
-    if (!project.isInitialized() || DartSdk.getDartSdk(project) == null) return;
+    if (!project.isInitialized()) return;
+    if (DartFullLspMode.isEnabled()) {
+      DartLspService.onWorkspaceOrSdkChanged(project);
+    }
+    if (DartSdk.getDartSdk(project) == null) return;
     if (DartSdkLibUtil.getModulesWithDartSdkEnabled(project).isEmpty()) return;
 
     DartToolingDaemonService.getInstance(project).startServiceIfNeeded();
@@ -73,10 +79,16 @@ public class DartWorkspaceModelChangeListener implements WorkspaceModelChangeLis
   }
 
   private static void onDartRootsChanged(@NotNull Project project) {
-    if (!project.isInitialized() || DartSdk.getDartSdk(project) == null) return;
+    if (!project.isInitialized()) return;
+    if (DartFullLspMode.isEnabled()) {
+      DartLspService.onWorkspaceOrSdkChanged(project);
+    }
+    if (DartSdk.getDartSdk(project) == null) return;
 
     DartFileListener.scheduleDartPackageRootsUpdate(project);
-    DartAnalysisServerService.getInstance(project).ensureAnalysisRootsUpToDate();
+    if (!DartFullLspMode.isEnabled()) {
+      DartAnalysisServerService.getInstance(project).ensureAnalysisRootsUpToDate();
+    }
     DartToolingDaemonService dtd = DartToolingDaemonService.getInstance(project);
     dtd.ensureRootsUpToDate();
     // Dart support enabled after open (e.g. the Flutter plugin configures the SDK asynchronously): the DTD start and

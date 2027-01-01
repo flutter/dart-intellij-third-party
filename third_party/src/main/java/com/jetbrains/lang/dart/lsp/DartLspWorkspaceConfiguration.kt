@@ -5,6 +5,7 @@
  */
 package com.jetbrains.lang.dart.lsp
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.intellij.application.options.CodeStyle
 import com.intellij.openapi.application.ApplicationManager
@@ -23,6 +24,7 @@ import com.jetbrains.lang.dart.sdk.DartSdkLibUtil
 internal object DartLspWorkspaceConfiguration {
     const val SECTION = "dart"
     const val LINE_LENGTH_KEY = "lineLength"
+    const val ANALYSIS_EXCLUDED_FOLDERS_KEY = "analysisExcludedFolders"
 
     // A negative Dart-specific margin is not a width. Let the formatter select its default.
     fun lineLength(project: Project): Int? =
@@ -66,5 +68,12 @@ internal object DartLspWorkspaceConfiguration {
         JsonObject().apply {
             add(DartLspInlayHintsConfiguration.INLAY_HINTS_KEY, DartLspInlayHintsConfiguration.buildInlayHints())
             lineLength(project)?.let { addProperty(LINE_LENGTH_KEY, it) }
+            if (DartFullLspMode.isEnabled()) {
+                val folders = JsonArray()
+                for (path in excludedFolders(project)) {
+                    folders.add(path)
+                }
+                add(ANALYSIS_EXCLUDED_FOLDERS_KEY, folders)
+            }
         }
 }

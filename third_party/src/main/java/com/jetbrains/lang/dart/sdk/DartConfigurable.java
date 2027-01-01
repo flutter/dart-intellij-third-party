@@ -51,6 +51,8 @@ import com.jetbrains.lang.dart.analytics.SettingsChangeData;
 import com.jetbrains.lang.dart.analyzer.DartAnalysisServerService;
 import com.jetbrains.lang.dart.flutter.FlutterUtil;
 import com.jetbrains.lang.dart.lsp.DartBridgeLspServerManager;
+import com.jetbrains.lang.dart.lsp.DartFullLspMode;
+import com.jetbrains.lang.dart.lsp.DartLspService;
 import com.jetbrains.lang.dart.lsp.LspMethod;
 import com.jetbrains.lang.dart.ui.BasicComboBoxWithBrowseButton;
 import org.jetbrains.annotations.Nls;
@@ -133,6 +135,7 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
       .filter(Objects::nonNull)
       .collect(Collectors.joining(", "));
     myExperimentalLspFeaturesCheckBox.setText(DartBundle.message("settings.page.checkbox.experimental.lsp.features", lspFeatures));
+    myExperimentalLspFeaturesCheckBox.setVisible(!DartFullLspMode.isEnabled());
   }
 
   private void initEnableDartSupportCheckBox() {
@@ -283,7 +286,8 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
     if (myPortField.getNumber() != getWebdevPort(myProject)) return true;
 
-    if (myExperimentalLspFeaturesCheckBox.isSelected() != isExperimentalLspFeaturesEnabled(myProject)) return true;
+    if (!DartFullLspMode.isEnabled() &&
+        myExperimentalLspFeaturesCheckBox.isSelected() != isExperimentalLspFeaturesSettingEnabled(myProject)) return true;
 
     if (myShowModulesPanel) {
       final Module[] selectedModules = myModulesCheckboxTreeTable.getCheckedNodes(Module.class);
@@ -366,7 +370,8 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
   @Override
   public void apply() {
-    final boolean initialExperimentalEnabled = isExperimentalLspFeaturesEnabled(myProject);
+    final boolean fullLspEnabled = DartFullLspMode.isEnabled();
+    final boolean initialExperimentalEnabled = isExperimentalLspFeaturesSettingEnabled(myProject);
     final boolean currentExperimentalEnabled = myExperimentalLspFeaturesCheckBox.isSelected();
     final DartSdkUpdateOption initialSdkUpdateOption = DartSdkUpdateOption.getDartSdkUpdateOption();
     final int initialWebdevPort = getWebdevPort(myProject);
@@ -396,7 +401,9 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
         }
 
         setWebdevPort(myProject, myPortField.getNumber());
-        setExperimentalLspFeaturesEnabled(myProject, currentExperimentalEnabled);
+        if (!fullLspEnabled) {
+          setExperimentalLspFeaturesEnabled(myProject, currentExperimentalEnabled);
+        }
       }
       else {
         if (!myModulesWithDartSdkLibAttachedInitial.isEmpty() && mySdkInitial != null) {
@@ -407,13 +414,18 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
     ApplicationManager.getApplication().runWriteAction(runnable);
 
-    reportExperimentalLspFeaturesChange(myProject, myEnableDartSupportCheckBox.isSelected(),
-                                        initialExperimentalEnabled, currentExperimentalEnabled);
+    if (!fullLspEnabled) {
+      reportExperimentalLspFeaturesChange(myProject, myEnableDartSupportCheckBox.isSelected(),
+                                          initialExperimentalEnabled, currentExperimentalEnabled);
+    }
     // Compared with what is stored now, so that only a change that was persisted is reported.
     reportSdkUpdateCheckChange(myProject, initialSdkUpdateOption, DartSdkUpdateOption.getDartSdkUpdateOption());
     reportWebdevPortChange(myProject, initialWebdevPort, getWebdevPort(myProject));
 
-    if (myEnableDartSupportCheckBox.isSelected() && initialExperimentalEnabled != currentExperimentalEnabled) {
+    if (fullLspEnabled) {
+      DartLspService.onWorkspaceOrSdkChanged(myProject);
+    }
+    else if (myEnableDartSupportCheckBox.isSelected() && initialExperimentalEnabled != currentExperimentalEnabled) {
       DartBridgeLspServerManager bridgeManager = myProject.getService(DartBridgeLspServerManager.class);
       bridgeManager.stopBridgeServer();
       DartAnalysisServerService dasService = DartAnalysisServerService.getInstance(myProject);
@@ -454,6 +466,8 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
 
     myCheckSdkUpdateCheckBoxFake.setVisible(flutter);
     myCheckSdkUpdateCheckBoxFake.setEnabled(false);
+
+    myExperimentalLspFeaturesCheckBox.setVisible(!DartFullLspMode.isEnabled());
   }
 
   private void updateErrorLabel() {
@@ -555,8 +569,12 @@ public final class DartConfigurable implements SearchableConfigurable, NoScroll,
     PropertiesComponent.getInstance(project).setValue(WEBDEV_PORT_PROPERTY_NAME, port, WEBDEV_PORT_DEFAULT);
   }
 
-  public static boolean isExperimentalLspFeaturesEnabled(@NotNull Project project) {
+  public static boolean isExperimentalLspFeaturesSettingEnabled(@NotNull Project project) {
     return PropertiesComponent.getInstance(project).getBoolean(DART_LSP_EXPERIMENTAL_ENABLED, true);
+  }
+
+  public static boolean isExperimentalLspFeaturesEnabled(@NotNull Project project) {
+    return DartFullLspMode.isEnabled() || isExperimentalLspFeaturesSettingEnabled(project);
   }
 
   public static boolean isLspCodeActionsEnabled(@NotNull Project project) {
