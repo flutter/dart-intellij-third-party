@@ -85,6 +85,31 @@ from a short-lived [`DTDProcess`](../dtd/ABOUT.md).
     (flutter/dart-intellij-third-party#962).
   - A tab that a rerun produced reruns that rerun: its own Rerun button, and auto-test, each
     report `tests_rerun` again, as they report `tests` again on a normal test tab.
+- A `webdev serve` process that the plugin starts for the IDE's built-in web server reports a
+  session event with `type=run_session` and `id=web_serve` (`Analytics.recordWebServeSession`),
+  from `PubServerService` in [pubServer](../pubServer/ABOUT.md), each time one is about to be
+  started. Never the served directory, a path or the port.
+  - It counts start attempts: not what the user did, and not web apps. A request to the
+    built-in server for a path under a direct subdirectory of a Dart package starts a process,
+    unless that directory's process is already running or starting. Every subdirectory but
+    `build`, `lib` and `packages` counts (`test/`, `example/` or `doc/` as well as `web/`), and
+    the package needn't be a web app. Open in Browser on an HTML file there sends such a
+    request (the platform's part of that wasn't traced).
+  - A reload of a served page isn't a new request to the IDE: the browser was redirected to
+    webdev's own address. A reload of the error page that a failed start leaves is one.
+  - While starts fail (the process can't be started, or it exits while the plugin waits for
+    it), every such request is an attempt and reports again: one event per request, with no
+    limit. A client that asks again by itself reports each time.
+  - There is one process per served directory at a time (two requests that arrive just as a
+    start fails can each attempt one). After it has ended on its own or was stopped, the next
+    request starts one again.
+  - No executor starts it, so the type is always `run_session`. The Dart Web run
+    configuration is another way to serve an app: it runs `webdev daemon` and reports
+    `id=web`.
+  - Like the other session events, it is reported before the process starts. It comes after
+    the attempt to activate `webdev`, whatever that attempt's result. Without a Dart SDK
+    nothing is started, and nothing is reported.
+  - Whether serving this way still works with current SDKs wasn't checked (not run).
 - The settings event (`type=settings`) also carries the plugin's own settings, read by
   `DartSettingsAnalytics.values`. Fixed values only: never the SDK's path, the port or the line
   length itself.

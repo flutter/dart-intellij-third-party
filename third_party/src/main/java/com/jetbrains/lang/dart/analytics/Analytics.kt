@@ -643,6 +643,16 @@ object Analytics {
     report(data)
   }
 
+  /**
+   * Reports that a `webdev serve` process is about to be started for the IDE's built-in web server
+   * ([AnalyticsConstants.MECHANISM_WEB_SERVE]). A request to the built-in server starts it, not an executor, so it is
+   * always a run session. Never the served directory or the port.
+   */
+  @JvmStatic
+  fun recordWebServeSession(project: Project?) {
+    report(SessionData(AnalyticsConstants.RUN_SESSION_TYPE, AnalyticsConstants.MECHANISM_WEB_SERVE, project))
+  }
+
   private fun sessionTypeFor(executor: Executor): String =
     if (executor.id == DefaultDebugExecutor.EXECUTOR_ID) {
       AnalyticsConstants.DEBUG_SESSION_TYPE
@@ -921,6 +931,12 @@ object AnalyticsConstants {
 
   /** A rerun of a test run's failed tests ("Rerun Failed Tests"), which doesn't go through the test configuration. */
   const val MECHANISM_TESTS_RERUN = "tests_rerun"
+
+  /**
+   * A `webdev serve` process that the plugin starts to serve a Dart web app through the IDE's built-in web server.
+   * [MECHANISM_WEB] is the Dart Web run configuration, which is another way to serve one.
+   */
+  const val MECHANISM_WEB_SERVE = "web_serve"
 
   /**
    * Which tests a test session ([MECHANISM_TESTS]) runs: one of the `TEST_SCOPE_*` values. The key and the values are
