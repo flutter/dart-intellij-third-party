@@ -20,6 +20,7 @@
 - Avoid `ClassNotFoundException` in `DartSdkUpdateChecker` on IntelliJ IDEA 2026.3+ by using a plugin-owned `Dart SDK Update` notification group instead of internal `UpdateChecker` (fixes #902) (#891)
 - Experimental LSP formatting uses the Dart IDE line length when `analysis_options.yaml` does not set `formatter.page_width` (#918)
 - Restoring alphabetical sorting in the LSP Structure view (fixes #908) (#972)
+- Fixing "Rerun Failed Tests" doing nothing when clicked in the tab of a debug test session (#962)
 
 ## 512.0.0
 

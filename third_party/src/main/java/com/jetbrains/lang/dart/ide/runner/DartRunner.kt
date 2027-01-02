@@ -21,13 +21,11 @@ import com.intellij.xdebugger.XDebugProcessStarter
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebuggerManager
 import com.jetbrains.lang.dart.DartBundle
-import com.jetbrains.lang.dart.ide.runner.base.DartRunConfigurationBase
-import com.jetbrains.lang.dart.ide.runner.server.DartCommandLineRunConfiguration
+import com.jetbrains.lang.dart.ide.runner.base.DartRunConfiguration
 import com.jetbrains.lang.dart.ide.runner.server.DartRemoteDebugConfiguration
 import com.jetbrains.lang.dart.ide.runner.server.vmService.DartVmServiceDebugProcess
 import com.jetbrains.lang.dart.ide.runner.server.vmService.DartVmServiceDebugProcess.DebugType
 import com.jetbrains.lang.dart.ide.runner.server.webdev.DartWebdevConfiguration
-import com.jetbrains.lang.dart.ide.runner.test.DartTestRunConfiguration
 import com.jetbrains.lang.dart.logging.PluginLogger
 import com.jetbrains.lang.dart.util.DartUrlResolver
 import java.lang.reflect.Method
@@ -37,8 +35,7 @@ class DartRunner : GenericProgramRunner<RunnerSettings>() {
 
   override fun canRun(executorId: String, profile: RunProfile): Boolean =
     executorId == DefaultDebugExecutor.EXECUTOR_ID && (
-        profile is DartCommandLineRunConfiguration ||
-            profile is DartTestRunConfiguration ||
+        profile is DartRunConfiguration ||
             profile is DartRemoteDebugConfiguration ||
             profile is DartWebdevConfiguration
         )
@@ -67,7 +64,10 @@ class DartRunner : GenericProgramRunner<RunnerSettings>() {
     val project = env.project
 
     val executionInfo = when (runConfiguration) {
-      is DartRunConfigurationBase -> {
+      // DartRunConfiguration covers DartRunConfigurationBase subclasses (command line and test
+      // configurations) as well as ad-hoc profiles like the test rerun profile, which only
+      // implements DartRunConfiguration.
+      is DartRunConfiguration -> {
         val contextFileOrDir = runConfiguration.runnerParameters.dartFileOrDirectory
         val cwd = runConfiguration.runnerParameters.computeProcessWorkingDirectory(project)
         val currentWorkingDirectory = LocalFileSystem.getInstance().findFileByPath(cwd)
