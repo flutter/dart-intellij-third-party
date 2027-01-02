@@ -24,6 +24,7 @@ import com.jetbrains.lang.dart.DartBundle
 import com.jetbrains.lang.dart.DartSettingsAnalyticsService
 import com.jetbrains.lang.dart.logging.PluginLogger
 import com.jetbrains.lang.dart.sdk.DartConfigurable
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 import org.dartlang.analysis.server.protocol.*
 import org.jetbrains.annotations.VisibleForTesting
@@ -42,8 +43,9 @@ internal const val SERVER_MESSAGE_ACTION_ID = "Dart.analysisServer.promptAction"
  * event with this notification as its place and one fixed id: the message and the actions' labels come from the
  * server, so they are never reported.
  *
- * @param onAction is passed the label of the clicked action. It answers the server, so it runs before the click is
- *   reported.
+ * @param onAction is passed the label of the clicked action, or `null` when the notification
+ *   expires without a click. It answers the server, so it runs before the click is reported. It is
+ *   called at most once.
  */
 @VisibleForTesting
 internal fun createServerMessageNotification(
@@ -51,23 +53,32 @@ internal fun createServerMessageNotification(
   message: @NlsSafe String,
   notificationType: NotificationType,
   actionLabels: List<@NlsSafe String>,
-  onAction: (String) -> Unit,
+  onAction: (String?) -> Unit,
 ): Notification =
   NotificationGroupManager.getInstance()
     .getNotificationGroup("Dart Analysis Server")
     .createNotification(message, notificationType)
     .also { notification ->
+      // Answer the server exactly once: a click answers with the action's label, and a
+      // notification that expires unanswered answers null.
+      val answered = AtomicBoolean(false)
+      fun answerOnce(label: String?) {
+        if (answered.compareAndSet(false, true)) onAction(label)
+      }
+
       for (actionLabel in actionLabels) {
         notification.addAction(object : AnAction(actionLabel) {
           override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
           override fun actionPerformed(e: AnActionEvent) {
+            // Answer before expiring so whenExpired doesn't race ahead with null.
+            answerOnce(actionLabel)
             notification.expire()
-            onAction(actionLabel)
             DartSettingsAnalyticsService.reportClickWhenUsable(project, SERVER_MESSAGE_ACTION_ID, SERVER_MESSAGE_PLACE)
           }
         })
       }
+      notification.whenExpired { answerOnce(null) }
     }
 
 internal class DartAnalysisServerImpl(private val project: Project, socket: AnalysisServerSocket) : RemoteAnalysisServerImpl(socket) {
@@ -145,26 +156,52 @@ internal fun showServerMessageRequest(
   isModalContext: () -> Boolean = { ModalityState.current() != ModalityState.nonModal() },
   answer: (String?) -> Unit,
 ) {
+  // The server waits for exactly one response, so make sure a question that is
+  // never shown or never answered still gets one (with a null action).
+  val answered = AtomicBoolean(false)
+  fun answerOnce(label: String?) {
+    if (answered.compareAndSet(false, true)) answer(label)
+  }
+
   ApplicationManager.getApplication().invokeLater({
-    // Without actions there is nothing to choose, and the dialog would have no button.
-    if (actionLabels.isNotEmpty() && isModalContext()) {
-      val icon = when (messageType) {
-        MessageType.ERROR -> Messages.getErrorIcon()
-        MessageType.WARNING -> Messages.getWarningIcon()
-        else -> Messages.getInformationIcon()
+    try {
+      if (project.isDisposed) {
+        answerOnce(null)
+        return@invokeLater
       }
-      val choice = Messages.showDialog(project, message, DartBundle.message("dart.analysis.server.message.title"),
-                                       actionLabels.toTypedArray(), 0, icon)
-      answer(actionLabels.getOrNull(choice))
-      return@invokeLater
-    }
 
-    val notificationType: NotificationType = when (messageType) {
-      MessageType.ERROR -> NotificationType.ERROR
-      MessageType.WARNING -> NotificationType.WARNING
-      else -> NotificationType.INFORMATION
-    }
+      // Without actions there is nothing to choose, and the dialog would have no button.
+      if (actionLabels.isNotEmpty() && isModalContext()) {
+        val icon = when (messageType) {
+          MessageType.ERROR -> Messages.getErrorIcon()
+          MessageType.WARNING -> Messages.getWarningIcon()
+          else -> Messages.getInformationIcon()
+        }
+        val choice = Messages.showDialog(project, message, DartBundle.message("dart.analysis.server.message.title"),
+                                         actionLabels.toTypedArray(), 0, icon)
+        answerOnce(actionLabels.getOrNull(choice))
+        return@invokeLater
+      }
 
-    createServerMessageNotification(project, message, notificationType, actionLabels, answer).notify(project)
-  }, ModalityState.any(), project.disposed)
+      val notificationType: NotificationType = when (messageType) {
+        MessageType.ERROR -> NotificationType.ERROR
+        MessageType.WARNING -> NotificationType.WARNING
+        else -> NotificationType.INFORMATION
+      }
+
+      val notification = createServerMessageNotification(project, message, notificationType, actionLabels) { label ->
+        answerOnce(label)
+      }
+      notification.notify(project)
+
+      if (actionLabels.isEmpty()) {
+        // There is nothing to click; don't leave the server waiting.
+        answerOnce(null)
+      }
+    }
+    catch (t: Throwable) {
+      answerOnce(null)
+      throw t
+    }
+  }, ModalityState.any())
 }

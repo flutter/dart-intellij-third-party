@@ -12,6 +12,7 @@ import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.jetbrains.lang.dart.DartCodeInsightFixtureTestCase
+import com.jetbrains.lang.dart.analytics.NotificationTesting
 import org.dartlang.analysis.server.protocol.MessageType
 
 class DartServerMessageRequestTest : DartCodeInsightFixtureTestCase() {
@@ -61,12 +62,34 @@ class DartServerMessageRequestTest : DartCodeInsightFixtureTestCase() {
         val notification = showAsNotification { show(isModalContext = false) }
 
         assertEquals(listOf("Rename Anyway", "Cancel"), notification.actions.map { it.templatePresentation.text })
+        assertEmpty(answers)
     }
 
     fun testModalContextWithoutActionsShowsNotification() {
         val notification = showAsNotification { show(isModalContext = true, actions = emptyList()) }
 
         assertEmpty(notification.actions)
+        // With nothing to click, the question is answered immediately.
+        assertEquals(listOf<String?>(null), answers)
+    }
+
+    fun testExpiredNotificationAnswersNull() {
+        val notification = showAsNotification { show(isModalContext = false) }
+
+        notification.expire()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+        assertEquals(listOf<String?>(null), answers)
+    }
+
+    fun testClickedActionIsAnsweredOnlyOnce() {
+        val notification = showAsNotification { show(isModalContext = false) }
+
+        NotificationTesting.clickAction(notification, "Cancel")
+        notification.expire()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+        assertEquals(listOf<String?>("Cancel"), answers)
     }
 
     private fun showAsNotification(show: () -> Unit): Notification {
@@ -82,7 +105,6 @@ class DartServerMessageRequestTest : DartCodeInsightFixtureTestCase() {
 
         val notification = notifications.single()
         assertEquals("Class 'Greeter' already declares method with name 'hello'.", notification.content)
-        assertEmpty(answers)
         return notification
     }
 

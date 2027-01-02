@@ -47,7 +47,7 @@ class DartAnalysisServerNotificationsAnalyticsTest : BasePlatformTestCase() {
   }
 
   fun testAnAnswerToTheAnalysisServersQuestionIsReportedWithoutItsText() {
-    val answers = mutableListOf<String>()
+    val answers = mutableListOf<String?>()
     // (No '_' or '&' in the labels: an action's text takes the first one as a mnemonic marker, and drops it.)
     val notification = createServerMessageNotification(
       project,
