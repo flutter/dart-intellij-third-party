@@ -16,6 +16,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import com.jetbrains.lang.dart.analytics.Analytics;
 import com.jetbrains.lang.dart.analytics.AnalyticsData;
+import com.jetbrains.lang.dart.ide.runner.DartRunner;
 import org.jetbrains.annotations.NotNull;
 
 import javax.swing.JComponent;
@@ -51,8 +52,8 @@ public class DartTestRerunnerActionAnalyticsTest extends BasePlatformTestCase {
   }
 
   public void testAskingARerunForItsStateReportsNothing() throws ExecutionException {
-    // A rerun from a Debug test tab gets no further than this: DartRunner asks for the state, and then doesn't run a rerun's profile
-    // (flutter/dart-intellij-third-party#962). So it isn't reported as a session.
+    // A rerun from a Debug test tab gets no further than this when its state is only requested: the
+    // session is reported by executing the state, not by asking for it (see #962).
     final ExecutionEnvironment rerun = rerunEnvironment(DefaultDebugExecutor.getDebugExecutorInstance());
 
     final List<AnalyticsData> events = new ArrayList<>();
@@ -70,6 +71,15 @@ public class DartTestRerunnerActionAnalyticsTest extends BasePlatformTestCase {
     assertEmpty(failures);
     assertInstanceOf(assertOneElement(states), DartTestRerunner.class);
     assertEmpty(events);
+  }
+
+  public void testTheDebugRunnerAcceptsARerunProfile() throws ExecutionException {
+    // A rerun's profile only implements DartRunConfiguration, not DartRunConfigurationBase;
+    // DartRunner must still claim it or "Rerun Failed Tests" does nothing from a debug tab
+    // (flutter/dart-intellij-third-party#962).
+    final ExecutionEnvironment rerun = rerunEnvironment(DefaultDebugExecutor.getDebugExecutorInstance());
+
+    assertTrue(new DartRunner().canRun(DefaultDebugExecutor.EXECUTOR_ID, rerun.getRunProfile()));
   }
 
   public void testANormalTestRunStillReportsAsTests() throws ExecutionException {
