@@ -6,7 +6,7 @@ Method hierarchy view for Dart, backed by the Analysis Server (type and call hie
 
 ## Interface
 - `DartHierarchyUtil` - shared helpers: element at caret, `getTypeHierarchyItems` (`search_getTypeHierarchy`), `filterSuperClasses` (used by `generation/`), `findDartClass`, `findDartComponent`, `isExecutable`.
-- `method/DartMethodHierarchyProvider`, `DartMethodHierarchyBrowser`, `DartMethodHierarchyTreeStructure`, `DartMethodHierarchyNodeDescriptor` - method override hierarchy from the server type hierarchy.
+- `method/DartMethodHierarchyProvider`, `DartMethodHierarchyBrowser`, `DartMethodHierarchyTreeStructure`, `DartMethodHierarchyNodeDescriptor` - method override hierarchy from the server type hierarchy. Unregistered in `plugin.xml` ahead of #930; scheduled for removal in #933.
 
 ## Invariants
 - Method hierarchy needs a running Analysis Server; results map back to PSI `DartClass`/`DartComponent` elements.
@@ -15,4 +15,4 @@ Method hierarchy view for Dart, backed by the Analysis Server (type and call hie
 - Sends type-hierarchy requests to the Analysis Server; read-only otherwise.
 
 ## Verification
-- `DartHierarchyUtilTest` covers `DartHierarchyUtil.filterSuperClasses`; verify UI flows via Navigate > Type / Method / Call Hierarchy in a Dart file.
+- `DartHierarchyUtilTest` covers `DartHierarchyUtil.filterSuperClasses`, and `DartHiddenLegacyActionsTest` verifies the provider is unregistered; verify UI flows via Navigate > Type / Call Hierarchy in a Dart file (Method Hierarchy is disabled for Dart).
